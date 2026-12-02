@@ -1,7 +1,7 @@
 /* SMC-Procedure — app.js : แกนกลาง (เรียก API · ตัวช่วย · หน้าต่าง · เข้าสู่ระบบ · เมนู · เส้นทาง) */
 'use strict';
-var SP_BUILD = '2569-12-02.1';
-var SP_API_BUILD = '2569-12-02.1';
+var SP_BUILD = '2569-12-02.2';
+var SP_API_BUILD = '2569-12-02.2';
 var S = { token: null, boot: null, me: null, route: '', brand: null, cache: {} };
 var RST_TH = { OPEN: 'เปิดบันทึก', SUBMITTED: 'ส่งตรวจแล้ว', CONFIRMED: 'ยืนยันแล้ว', SENT: 'ส่ง HR แล้ว', LOCKED: 'ล็อกผลแล้ว' };
 var RST_ORDER = ['OPEN', 'SUBMITTED', 'CONFIRMED', 'SENT', 'LOCKED'];
