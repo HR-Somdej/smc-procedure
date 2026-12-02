@@ -1,4 +1,4 @@
-/* SMC-Procedure — pages-record.js : บันทึกเคส (ฟอร์มเดียวจบ · ทีมตาม Mapping · ตรวจทันที) · รายการเคส · รายละเอียดเคส */
+/* SMC-Procedure — pages-record.js : บันทึกเคส (วันที่ → ประเภท → หัตถการ · รายชื่อจากทะเบียน · ตรวจทันที) · รายการเคส · ป๊อปอัปรายละเอียดเคส · รุ่น 2569-12-02.1 */
 'use strict';
 var PEOPLE = {};          // empCode → {name, position}
 var TAGGED = {};          // unitId → [person]
@@ -38,82 +38,112 @@ function picker(el, opts) {
 
 /* =================================================================== บันทึกเคส */
 var REC = null;
+
+/* =================================================================== บันทึกเคส */
+var REC = null;
 function blankRec(keep) {
-  var r = { caseId: '', version: 0, caseDate: keep ? keep.caseDate : today(), hsCode: keep ? keep.hsCode : '', hn: '', patientName: '', rights1: '', rights2: '', an: '', admitDate: '', dischargeDate: '', ward: '',
+  return { caseId: '', version: 0, caseDate: keep ? keep.caseDate : today(), unitId: keep ? keep.unitId : '', hsCode: keep ? keep.hsCode : '', hn: '', patientName: '', rights1: '', rights2: '', an: '', admitDate: '', dischargeDate: '', ward: '',
     doctor1: keep ? keep.doctor1 : '', doctor2: keep ? keep.doctor2 : '', patho: false, pathoPieces: '', pathoNote: '', note: '', team: keep ? JSON.parse(JSON.stringify(keep.team)) : {}, flags: [], source: 'SYS' };
-  return r;
 }
 PAGES.record = function (args) {
   var id = args && args[0];
-  var pg = shell(id ? 'แก้ไขเคส' : 'บันทึกเคสใหม่', id ? esc(id) : 'กรอกครั้งเดียวจบ · ระบบเติมชนิดดมยา LOS และอัตราค่าตอบแทนให้', '<a class="btn" href="#/cases">' + ic('case') + ' รายการเคส</a>');
+  var pg = shell(id ? 'แก้ไขเคส' : 'บันทึกเคสใหม่', id ? esc(id) : 'ใส่วันที่ → เลือกประเภท → เลือกหัตถการ · ระบบเติมชนิดดมยา LOS และอัตราค่าตอบแทนให้', '<a class="btn" href="#/cases">' + ic('case') + '<span class="hide-sm"> รายการเคส</span></a>');
   if (!myUnits().length) { pg.innerHTML = emptyHtml('บัญชีนี้ยังไม่ได้รับสิทธิ์บันทึกหน่วยใด (แจ้งแอดมิน)', 'lock'); return; }
+  pg.innerHTML = loadingHtml(id ? 'กำลังเปิดเคส…' : 'กำลังเตรียมรายชื่อ…');
+  var regP = loadRegistry().catch(function (e) { toast('โหลดทะเบียนรายชื่อไม่สำเร็จ: ' + e.message + ' (ยังค้นจาก HRMi ได้)', 'warn'); });
   if (id) {
-    pg.innerHTML = loadingHtml('กำลังเปิดเคส…');
-    api('getCase', { caseId: id }).then(function (c) {
+    Promise.all([api('getCase', { caseId: id }), regP]).then(function (res) {
+      var c = res[0];
       if (!c.canEdit) { pg.innerHTML = '<div class="note warn">' + ic('lock') + '<div>' + esc(c.editMsg) + '</div></div>'; return; }
       var t = {}; (c.team || []).forEach(function (m) { (t[m.seq] = t[m.seq] || []).push(m.empCode); PEOPLE[m.empCode] = { name: m.empName }; });
       if (c.doctor1) PEOPLE[c.doctor1] = PEOPLE[c.doctor1] || { name: c.doctor1Name }; if (c.doctor2) PEOPLE[c.doctor2] = PEOPLE[c.doctor2] || { name: c.doctor2Name };
-      REC = Object.assign(blankRec(), c, { team: t, editMsg: c.editMsg, round: c.round });
+      REC = Object.assign(blankRec(), c, { team: t, editMsg: c.editMsg, round: c.round, unitId: c.unitId });
       drawRec(pg);
     }).catch(function (e) { pg.innerHTML = emptyHtml(e.message, 'alert'); });
     return;
   }
   if (!REC || REC.caseId) REC = blankRec();
-  drawRec(pg);
+  var go = function () { if (S.route === 'record' && !REC.caseId) drawRec(pg); };
+  if (REG.rows.length) { go(); regP.then(function () { if ($('#r-team')) drawTeam(); }); } else regP.then(go, go);
 };
 
-function procGroups() {
-  var mine = myUnits().map(function (u) { return u.unitId; });
-  return M().units.filter(function (u) { return mine.indexOf(u.unitId) >= 0; }).map(function (u) {
-    return '<optgroup label="' + esc(u.name) + '">' + M().procs.filter(function (p) { return p.unitId === u.unitId; }).map(function (p) { return '<option value="' + esc(p.hsCode) + '"' + (p.hsCode === REC.hsCode ? ' selected' : '') + '>' + esc(p.name) + ' (' + esc(p.hsCode) + ')</option>'; }).join('') + '</optgroup>';
-  }).join('');
+function unitProcs(unitId) { return M().procs.filter(function (p) { return p.unitId === unitId; }); }
+function procItems(q) {
+  var r = REC, toks = String(q || '').trim().toLowerCase().split(/\s+/).filter(String);
+  return unitProcs(r.unitId).filter(function (p) {
+    var code = p.hsCode.toLowerCase(), name = String(p.name).toLowerCase();
+    return toks.every(function (t) { return code.indexOf(t) >= 0 || code.replace(/^hsa?/, '').indexOf(t.replace(/^hsa?/, '')) === 0 || name.indexOf(t) >= 0; });
+  }).map(function (p) { var n = (M().seats[p.hsCode] || []).length; return { v: p.hsCode, t: '<b class="code">' + esc(p.hsCode) + '</b> ' + esc(p.name), label: p.hsCode + ' · ' + p.name, s: 'ดมยา ' + esc(p.anesthesia) + ' · ทีม ' + n + ' ตำแหน่ง', dis: !n, why: n ? '' : 'หัตถการนี้ยังไม่มี Mapping ทีม (แจ้งแอดมิน)' }; });
 }
 function drawRec(pg) {
-  var r = REC, st = S.boot.round || {};
+  var r = REC, st = S.boot.round || {}, mine = myUnits();
+  if (!r.unitId && r.hsCode) r.unitId = (procOf(r.hsCode) || {}).unitId || '';
+  if (!r.unitId && mine.length === 1) r.unitId = mine[0].unitId;
   var rightsOpt = function (cur, blank) { return '<option value="">' + blank + '</option>' + M().rights.concat(cur && M().rights.indexOf(cur) < 0 ? [cur] : []).map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); };
-  var wardOpt = '<option value="">—</option>' + M().wards.concat(r.ward && M().wards.indexOf(r.ward) < 0 ? [r.ward] : []).map(function (w) { return '<option' + (w === r.ward ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('');
+  var wardOpt = '<option value="">— ไม่ระบุ —</option>' + M().wards.concat(r.ward && M().wards.indexOf(r.ward) < 0 ? [r.ward] : []).map(function (w) { return '<option' + (w === r.ward ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('');
+  var sec = function (n, icon, title, sub, body, id) { return '<section class="card step"' + (id ? ' id="' + id + '"' : '') + '><div class="step-h"><span class="sn">' + n + '</span><h3>' + title + '</h3>' + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</div>' + body + '</section>'; };
   pg.innerHTML = (st.warn && !r.caseId ? '<div class="note warn mb12">' + ic('clock') + '<div>' + esc(st.warn) + ' — ยังบันทึกได้ตามปกติ</div></div>' : '') +
     (r.editMsg ? '<div class="note warn mb12">' + ic('lock') + '<div>' + esc(r.editMsg) + '</div></div>' : '') +
-    '<div class="rec"><div class="grid" style="gap:14px">' +
-    '<div class="card"><h3>' + ic('case') + ' ข้อมูลเคส</h3><div class="fgrid">' +
-    '<div class="field"><label class="f">วันที่ทำหัตถการ *</label><input class="inp" type="date" id="r-date" max="' + today() + '" value="' + esc(r.caseDate) + '"></div>' +
-    '<div class="field s3"><label class="f">หัตถการ *</label><select class="inp" id="r-hs"><option value="">— เลือกหัตถการ —</option>' + procGroups() + '</select></div>' +
-    '<div class="field"><label class="f">HN *</label><div class="row nw"><input class="inp" id="r-hn" inputmode="numeric" value="' + esc(r.hn) + '" placeholder="เลข HN"><button class="btn icon" id="r-find" title="ค้นชื่อจาก HN">' + ic('search') + '</button></div></div>' +
-    '<div class="field s2"><label class="f">ชื่อ–สกุลผู้ป่วย * <span class="tiny muted" id="r-pmsg"></span></label><input class="inp" id="r-pn" value="' + esc(r.patientName) + '"></div>' +
-    '<div class="field"><label class="f">AN</label><input class="inp" id="r-an" inputmode="numeric" value="' + esc(r.an) + '" placeholder="ถ้า Admit"></div>' +
-    '<div class="field s2"><label class="f">สิทธิการรักษา *</label><select class="inp" id="r-r1">' + rightsOpt(r.rights1, '— เลือกสิทธิ —') + '</select></div>' +
-    '<div class="field s2"><label class="f">สิทธิที่ 2</label><select class="inp" id="r-r2">' + rightsOpt(r.rights2, '— ไม่มี —') + '</select></div>' +
-    '<div class="field s2"><label class="f">แพทย์ผู้ทำหัตถการ *</label><div id="r-d1v"></div><div id="r-d1"></div><div class="quick" id="r-d1q"></div></div>' +
-    '<div class="field s2"><label class="f">แพทย์คนที่ 2</label><div id="r-d2v"></div><div id="r-d2"></div></div>' +
-    '<div class="field"><label class="f">วันที่ Admit</label><input class="inp" type="date" id="r-ad" value="' + esc(r.admitDate) + '"></div>' +
-    '<div class="field"><label class="f">วันที่ Discharge</label><input class="inp" type="date" id="r-dc" value="' + esc(r.dischargeDate) + '"></div>' +
-    '<div class="field"><label class="f">Ward</label><select class="inp" id="r-ward">' + wardOpt + '</select></div>' +
-    '<div class="field"><label class="f">LOS (วัน)</label><input class="inp" id="r-los" disabled></div>' +
-    '<div class="field s4"><label class="switch"><input type="checkbox" id="r-patho"' + (r.patho ? ' checked' : '') + '> ส่งชิ้นเนื้อตรวจ (Patho · DF5041)</label></div>' +
-    '<div class="field" id="r-pf1"><label class="f">จำนวนชิ้นเนื้อ *</label><input class="inp" id="r-pcs" type="number" min="1" max="99" value="' + esc(r.pathoPieces) + '"></div>' +
-    '<div class="field s3" id="r-pf2"><label class="f">หมายเหตุ Patho</label><input class="inp" id="r-pnote" value="' + esc(r.pathoNote) + '" placeholder="ไม่บังคับ"></div>' +
-    '<div class="field s4"><label class="f">หมายเหตุ</label><input class="inp" id="r-note" value="' + esc(r.note) + '"></div>' +
-    '</div></div>' +
-    '<div class="card"><h3>' + ic('users') + ' ทีมผู้ปฏิบัติงาน <span class="sub" id="r-anes"></span></h3><div id="r-team">' + emptyHtml('เลือกหัตถการก่อน ระบบจะแสดงที่นั่งตาม Mapping', 'info') + '</div></div>' +
-    '</div><div class="side-sum"><div class="card"><h3>' + ic('check') + ' ตรวจก่อนบันทึก</h3><div id="r-sum"></div>' +
-    (r.editMsg && /เหตุผล/.test(r.editMsg) ? '<div class="field mt12"><label class="f">เหตุผลการแก้ไข *</label><textarea class="inp" id="r-reason"></textarea></div>' : '') +
+    '<div class="rec"><div class="rec-main">' +
+    sec(1, 'case', 'วันที่ · ประเภท · หัตถการ', '', '<div class="pick3"><div class="field f-date"><label class="f" for="r-date">วันที่ทำหัตถการ *</label><input class="inp" type="date" id="r-date" max="' + today() + '" value="' + esc(r.caseDate) + '"><div class="help" id="r-datetxt"></div></div>' +
+      '<div class="field f-unit"><label class="f">ประเภท *</label><div class="utype" id="r-unit">' + mine.map(function (u) { return '<button type="button" class="u-' + esc(u.unitId) + (u.unitId === r.unitId ? ' on' : '') + '" data-u="' + esc(u.unitId) + '"><i class="u-dot" style="background:var(--u)"></i><span><b>' + esc(u.shortName) + '</b><small>' + esc(String(u.name).replace(/\s*\(.*\)$/, '')) + '</small></span></button>'; }).join('') + '</div></div></div>' +
+      '<div class="field"><label class="f">หัตถการ * <span class="muted" style="font-weight:400">— พิมพ์รหัสหรือชื่อ หรือกด ▾ เพื่อเลือกจากรายการ</span></label><div id="r-hs"></div><div id="r-hsinfo" class="mt8"></div></div>') +
+    sec(2, 'user', 'ผู้ป่วย', '', '<div class="fgrid">' +
+      '<div class="field"><label class="f" for="r-hn">HN *</label><div class="row nw"><input class="inp" id="r-hn" inputmode="numeric" value="' + esc(r.hn) + '" placeholder="เลข HN"><button class="btn icon" id="r-find" title="ค้นชื่อจาก HN">' + ic('search') + '</button></div></div>' +
+      '<div class="field s2"><label class="f" for="r-pn">ชื่อ–สกุลผู้ป่วย * <span class="tiny muted" id="r-pmsg"></span></label><input class="inp" id="r-pn" value="' + esc(r.patientName) + '"></div>' +
+      '<div class="field"><label class="f" for="r-an">AN</label><input class="inp" id="r-an" inputmode="numeric" value="' + esc(r.an) + '" placeholder="ถ้า Admit"></div>' +
+      '<div class="field s2"><label class="f" for="r-r1">สิทธิการรักษา *</label><select class="inp" id="r-r1">' + rightsOpt(r.rights1, '— เลือกสิทธิ —') + '</select></div>' +
+      '<div class="field s2"><label class="f" for="r-r2">สิทธิที่ 2</label><select class="inp" id="r-r2">' + rightsOpt(r.rights2, '— ไม่มี —') + '</select></div>' +
+      '<div class="field"><label class="f" for="r-ad">วันที่ Admit</label><input class="inp" type="date" id="r-ad" value="' + esc(r.admitDate) + '"></div>' +
+      '<div class="field"><label class="f" for="r-dc">วันที่ Discharge</label><input class="inp" type="date" id="r-dc" value="' + esc(r.dischargeDate) + '"></div>' +
+      '<div class="field"><label class="f" for="r-ward">Ward</label><select class="inp" id="r-ward">' + wardOpt + '</select></div>' +
+      '<div class="field"><label class="f">LOS (วัน)</label><input class="inp" id="r-los" disabled></div></div>') +
+    sec(3, 'doctor', 'แพทย์', 'เลือกจากทะเบียนแพทย์ · หาไม่เจอกด "ค้นใน HRMi"', '<div class="grid g2"><div class="field"><label class="f">แพทย์ผู้ทำหัตถการ *</label><div id="r-d1"></div><div class="quick" id="r-d1q"></div></div><div class="field"><label class="f">แพทย์คนที่ 2</label><div id="r-d2"></div></div></div>') +
+    sec(4, 'users', 'ทีมผู้ปฏิบัติงาน', '<span id="r-anes"></span>', '<div id="r-team">' + emptyHtml('เลือกหัตถการก่อน ระบบจะแสดงตำแหน่งตาม Mapping', 'info') + '</div>') +
+    sec(5, 'file', 'Patho · หมายเหตุ', '', '<div class="fgrid"><div class="field s4"><label class="switch"><input type="checkbox" id="r-patho"' + (r.patho ? ' checked' : '') + '> ส่งชิ้นเนื้อตรวจ (Patho · DF5041)</label></div>' +
+      '<div class="field" id="r-pf1"><label class="f" for="r-pcs">จำนวนชิ้นเนื้อ *</label><input class="inp" id="r-pcs" type="number" min="1" max="99" value="' + esc(r.pathoPieces) + '"></div>' +
+      '<div class="field s3" id="r-pf2"><label class="f" for="r-pnote">หมายเหตุ Patho</label><input class="inp" id="r-pnote" value="' + esc(r.pathoNote) + '" placeholder="ไม่บังคับ"></div>' +
+      '<div class="field s4"><label class="f" for="r-note">หมายเหตุเคส</label><input class="inp" id="r-note" value="' + esc(r.note) + '"></div></div>') +
+    '</div><aside class="side-sum"><div class="card"><h3>' + ic('check') + ' ตรวจก่อนบันทึก</h3><div id="r-sum"></div>' +
+    (r.editMsg && /เหตุผล/.test(r.editMsg) ? '<div class="field mt12"><label class="f" for="r-reason">เหตุผลการแก้ไข *</label><textarea class="inp" id="r-reason"></textarea></div>' : '') +
     '<button class="btn primary block lg mt12" id="r-save">' + ic('check') + (r.caseId ? ' บันทึกการแก้ไข' : ' บันทึกเคส') + '</button>' +
     (r.caseId ? '' : '<label class="switch mt12 small"><input type="checkbox" id="r-keep"' + (localStorage.getItem('sp_keep') === '1' ? ' checked' : '') + '> บันทึกต่อโดยคงวันที่ หัตถการ แพทย์ และทีมไว้</label>') +
-    '<button class="btn ghost block mt8" id="r-clear">' + ic('undo') + ' ล้างฟอร์ม</button></div></div></div>';
+    '<button class="btn ghost block mt8" id="r-clear">' + ic('undo') + ' ล้างฟอร์ม</button></div></aside></div>';
+
+  // ประเภท (หน่วย)
+  $$('#r-unit button').forEach(function (b) {
+    b.onclick = function () {
+      if (r.unitId === b.dataset.u) return;
+      r.unitId = b.dataset.u; $$('#r-unit button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      if (r.hsCode && (procOf(r.hsCode) || {}).unitId !== r.unitId) { r.hsCode = ''; r.team = {}; }
+      drawHs(); drawTeam(); refreshSum(); setTimeout(function () { if (HSC) HSC.focus(); }, 30);
+    };
+  });
+  drawHs();
   // แพทย์
-  var drawDoc = function (k) {
-    var v = r[k], box = $('#r-' + (k === 'doctor1' ? 'd1v' : 'd2v'));
-    box.innerHTML = v ? '<div class="picked"><span class="pp">' + ic('doctor') + esc(pname(v)) + ' <button data-x title="ลบ">' + ic('x') + '</button></span></div>' : '';
-    $('#r-' + (k === 'doctor1' ? 'd1' : 'd2')).style.display = v ? 'none' : '';
-    if (v) $('[data-x]', box).onclick = function () { r[k] = ''; drawDoc(k); refreshSum(); };
+  ['doctor1', 'doctor2'].forEach(function (k) {
+    var o = { doctor: true, get unit() { return r.unitId; }, get date() { return r.caseDate; } };
+    combo($('#r-' + (k === 'doctor1' ? 'd1' : 'd2')), {
+      placeholder: k === 'doctor1' ? 'พิมพ์ชื่อแพทย์ เช่น สุรพล หรือ พ.สุรพล' : 'ไม่บังคับ', value: r[k], valueText: r[k] ? pname(r[k]) : '',
+      items: function (q) { o.exclude = {}; o.exclude[r[k === 'doctor1' ? 'doctor2' : 'doctor1']] = 1; return personItems(q, o); },
+      more: function (q) { return hrmiItems(q, o); },
+      onPick: function (x) { r[k] = x.v; PEOPLE[x.v] = { name: x.label }; if (k === 'doctor1') pushRecentDoc(x.v, x.label); drawDocQuick(); refreshSum(); },
+      onClear: function () { r[k] = ''; drawDocQuick(); refreshSum(); }
+    });
+  });
+  var drawDocQuick = function () {
+    var q = recentDocs().filter(function (d) { return d.e !== r.doctor1 && (!regOf(d.e) || !personState(regOf(d.e), r.caseDate).block); }).slice(0, 5);
+    $('#r-d1q').innerHTML = q.length ? '<span class="tiny muted">ล่าสุด:</span>' + q.map(function (d) { PEOPLE[d.e] = PEOPLE[d.e] || { name: d.n }; return '<button type="button" data-e="' + esc(d.e) + '">' + esc(shortName(d.n)) + '</button>'; }).join('') : '';
+    $$('#r-d1q button').forEach(function (b) { b.onclick = function () { r.doctor1 = b.dataset.e; drawRec($('#page')); }; });
   };
-  ['doctor1', 'doctor2'].forEach(function (k) { picker($('#r-' + (k === 'doctor1' ? 'd1' : 'd2')), { doctor: true, placeholder: 'พิมพ์ชื่อแพทย์ (จากรายชื่อ HRMi)', onPick: function (p) { r[k] = p.empCode; pushRecentDoc(p.empCode, p.name); drawDoc(k); refreshSum(); } }); drawDoc(k); });
-  $('#r-d1q').innerHTML = recentDocs().map(function (d) { PEOPLE[d.e] = PEOPLE[d.e] || { name: d.n }; return '<button data-e="' + esc(d.e) + '">' + esc(d.n.replace(/^(นายแพทย์|แพทย์หญิง)\s*/, 'นพ./พญ. ')) + '</button>'; }).join('');
-  $$('#r-d1q button').forEach(function (b) { b.onclick = function () { r.doctor1 = b.dataset.e; drawDoc('doctor1'); refreshSum(); }; });
+  drawDocQuick();
   // ช่องทั่วไป
-  var bind = function (id, k, ev) { $(id).addEventListener(ev || 'input', function () { r[k] = this.type === 'checkbox' ? this.checked : this.value; if (k === 'hsCode') drawTeam(); refreshSum(); }); };
-  bind('#r-date', 'caseDate', 'change'); bind('#r-hs', 'hsCode', 'change'); bind('#r-hn', 'hn'); bind('#r-pn', 'patientName'); bind('#r-an', 'an'); bind('#r-r1', 'rights1', 'change'); bind('#r-r2', 'rights2', 'change');
+  var bind = function (id, k, ev) { $(id).addEventListener(ev || 'input', function () { r[k] = this.type === 'checkbox' ? this.checked : this.value; refreshSum(); }); };
+  bind('#r-hn', 'hn'); bind('#r-pn', 'patientName'); bind('#r-an', 'an'); bind('#r-r1', 'rights1', 'change'); bind('#r-r2', 'rights2', 'change');
   bind('#r-ad', 'admitDate', 'change'); bind('#r-dc', 'dischargeDate', 'change'); bind('#r-ward', 'ward', 'change'); bind('#r-pcs', 'pathoPieces'); bind('#r-pnote', 'pathoNote'); bind('#r-note', 'note');
+  $('#r-date').addEventListener('change', function () { r.caseDate = this.value; dateTxt(); renderSeats(); drawDocQuick(); refreshSum(); });
+  var dateTxt = function () { var d = r.caseDate; $('#r-datetxt').textContent = d ? ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'][new Date(d + 'T00:00:00').getDay()] + ' ' + thDate(d) : ''; };
+  dateTxt();
   $('#r-patho').onchange = function () { r.patho = this.checked; $('#r-pf1').style.display = $('#r-pf2').style.display = r.patho ? '' : 'none'; if (r.patho) $('#r-pcs').focus(); refreshSum(); };
   $('#r-pf1').style.display = $('#r-pf2').style.display = r.patho ? '' : 'none';
   // ค้นชื่อผู้ป่วยจาก HN
@@ -134,59 +164,79 @@ function drawRec(pg) {
   $('#r-clear').onclick = function () { confirmBox('ล้างฟอร์ม', 'ล้างข้อมูลที่กรอกไว้ทั้งหมด?', 'ล้าง').then(function (y) { if (y) { REC = blankRec(); location.hash = '#/record'; drawRec($('#page')); } }); };
   var kp = $('#r-keep'); if (kp) kp.onchange = function () { try { localStorage.setItem('sp_keep', this.checked ? '1' : '0'); } catch (e) { } };
   drawTeam(); refreshSum();
-  if (!r.caseId) setTimeout(function () { (r.hsCode ? $('#r-hn') : $('#r-hs')).focus(); }, 50);
+  if (!r.caseId) setTimeout(function () { if (!r.unitId) { var b = $('#r-unit button'); if (b) b.focus(); } else if (!r.hsCode && HSC) HSC.focus(); else $('#r-hn').focus(); }, 60);
+}
+var HSC = null;
+function drawHs() {
+  var r = REC, p = procOf(r.hsCode);
+  HSC = combo($('#r-hs'), {
+    disabled: !r.unitId, placeholder: r.unitId ? 'พิมพ์รหัส เช่น 5054 หรือชื่อ เช่น ส่องกล้อง' : 'เลือกประเภทก่อน', value: r.hsCode, valueText: p ? p.hsCode + ' · ' + p.name : '',
+    items: procItems,
+    onPick: function (x) { r.hsCode = x.v; drawTeam(); refreshSum(); setTimeout(function () { var h = $('#r-hn'); if (h && !h.value) h.focus(); }, 30); },
+    onClear: function () { r.hsCode = ''; drawTeam(); refreshSum(); }
+  });
+  $('#r-hsinfo').innerHTML = r.unitId ? '<span class="tiny muted">' + ic('info') + ' หน่วย ' + esc(unitOf(r.unitId).name) + ' มี ' + unitProcs(r.unitId).length + ' หัตถการ</span>' : '';
 }
 
 function seatsOf(hs) { return (M().seats[hs] || []).slice().sort(function (a, b) { return a.seq - b.seq; }); }
+function usedMain(exceptSeq) { var u = {}; seatsOf(REC.hsCode).forEach(function (x) { if (x.kind !== 'SUPPORT' && x.seq !== exceptSeq) (REC.team[x.seq] || []).forEach(function (e) { u[e] = 1; }); }); return u; }
 function drawTeam() {
   var r = REC, box = $('#r-team'), p = procOf(r.hsCode);
   if (!box) return;
-  $('#r-anes').innerHTML = p ? uchip(p.unitId) + ' ดมยา: <b>' + esc(p.anesthesia) + '</b>' : '';
-  if (!p) { box.innerHTML = emptyHtml('เลือกหัตถการก่อน ระบบจะแสดงที่นั่งตาม Mapping', 'info'); return; }
+  $('#r-anes').innerHTML = p ? uchip(p.unitId) + ' ดมยา <b>' + esc(p.anesthesia) + '</b>' : '';
+  if (!p) { box.innerHTML = emptyHtml('เลือกหัตถการก่อน ระบบจะแสดงตำแหน่งตาม Mapping', 'info'); return; }
   var seats = seatsOf(r.hsCode);
   if (!seats.length) { box.innerHTML = '<div class="note err">' + ic('alert') + '<div>หัตถการนี้ยังไม่มี Mapping ทีม — แจ้งแอดมิน</div></div>'; return; }
   Object.keys(r.team).forEach(function (k) { if (!seats.some(function (s) { return String(s.seq) === String(k); })) delete r.team[k]; });
-  box.innerHTML = '<div class="grid g2">' + seats.map(function (s) {
-    return '<div class="seat" data-seq="' + s.seq + '"><div class="sh"><div><b>' + esc(s.seat) + '</b>' + (s.kind === 'SUPPORT' ? ' <span class="chip gray">บทบาทเสริม</span>' : '') + (s.flag ? ' <span class="chip warnf" title="' + esc(s.flag) + '">' + ic('flag') + 'ตรวจ Mapping</span>' : '') +
-      '<div class="code">' + esc(s.hrCode) + ' · ' + esc(s.codeName) + (money() ? ' · ' + baht(s.rate) + ' บาท' : '') + '</div></div><span class="chip gray" data-cnt>0/' + s.maxCount + '</span></div>' +
+  box.innerHTML = '<div class="seats">' + seats.map(function (s) {
+    return '<div class="seat" data-seq="' + s.seq + '"><div class="sh"><div class="grow"><b>' + esc(s.seat) + '</b>' + (s.kind === 'SUPPORT' ? ' <span class="chip gray">บทบาทเสริม</span>' : '') + (s.flag ? ' <span class="chip warnf" title="' + esc(s.flag) + '">' + ic('flag') + 'ตรวจ Mapping</span>' : '') +
+      '<div class="code">' + esc(s.hrCode) + ' · ' + esc(s.codeName) + (money() ? ' · ' + baht(s.rate) + ' บาท' : '') + '</div></div><span class="cnt" data-cnt>0/' + s.maxCount + '</span></div>' +
       '<div class="picked" data-picked></div><div data-pk class="mt8"></div><div class="quick" data-quick></div></div>';
-  }).join('') + '</div><p class="tiny muted mt8">' + ic('info') + ' คนเดียวรับบทบาทหลักได้ 1 ที่นั่งต่อเคส · ล้างเครื่องมือ/เวรเปล รับร่วมกับบทบาทหลักได้ · ปุ่มเส้นประ = บุคลากรประจำหน่วย กดเพื่อเพิ่มเร็ว</p>';
+  }).join('') + '</div><p class="tiny muted mt8">' + ic('info') + ' รายชื่อเรียงตามคนที่เคยเบิกตำแหน่งนี้ก่อน · คนเดียวรับบทบาทหลักได้ 1 ตำแหน่งต่อเคส · ล้างเครื่องมือ/เวรเปล รับร่วมกับบทบาทหลักได้ · หาไม่เจอกด "ค้นในรายชื่อ HRMi ทั้งหมด"</p>';
   seats.forEach(function (s) {
     var el = $('[data-seq="' + s.seq + '"]', box);
-    picker($('[data-pk]', el), { unit: p.unitId, placeholder: 'เพิ่มคน: พิมพ์ชื่อหรือรหัส', onPick: function (x) { addToSeat(s, x.empCode); } });
+    var o = { hrCode: s.hrCode, get unit() { return r.unitId; }, get date() { return r.caseDate; } };
+    var ex = function () { var x = {}; (r.team[s.seq] || []).forEach(function (e) { x[e] = 1; }); if (s.kind !== 'SUPPORT') Object.assign(x, usedMain(s.seq)); return x; };
+    combo($('[data-pk]', el), { keepOpen: true, placeholder: 'เพิ่มคน: พิมพ์ชื่อ/รหัส หรือกด ▾',
+      items: function (q) { o.exclude = ex(); return personItems(q, o); },
+      more: function (q) { o.exclude = ex(); return hrmiItems(q, o); },
+      onPick: function (x) { PEOPLE[x.v] = { name: x.label }; addToSeat(s, x.v); } });
   });
-  loadTagged(p.unitId).then(function () { renderSeats(); }).catch(function () { renderSeats(); });
   renderSeats();
 }
 function addToSeat(s, emp) {
   var l = REC.team[s.seq] = REC.team[s.seq] || [];
   if (l.indexOf(emp) >= 0) return;
-  if (l.length >= s.maxCount) { toast('ที่นั่ง "' + s.seat + '" ได้สูงสุด ' + s.maxCount + ' คน', 'warn'); return; }
+  if (l.length >= s.maxCount) { toast('ตำแหน่ง "' + s.seat + '" ได้สูงสุด ' + s.maxCount + ' คน', 'warn'); return; }
   if (s.kind !== 'SUPPORT') {
     var other = seatsOf(REC.hsCode).filter(function (x) { return x.kind !== 'SUPPORT' && x.seq !== s.seq && (REC.team[x.seq] || []).indexOf(emp) >= 0; })[0];
     if (other) { toast(pname(emp) + ' อยู่ในบทบาทหลัก "' + other.seat + '" แล้ว', 'warn'); return; }
   }
+  var st = personState(regOf(emp), REC.caseDate); if (st.block) { toast(pname(emp) + ' ' + st.text + ' — เลือกได้เฉพาะหัตถการที่ทำก่อนวันพ้นสภาพ', 'err'); return; }
   l.push(emp); renderSeats(); refreshSum();
 }
 function renderSeats() {
   var p = procOf(REC.hsCode); if (!p) return;
-  var tagged = TAGGED[p.unitId] || [];
   seatsOf(REC.hsCode).forEach(function (s) {
     var el = $('#r-team [data-seq="' + s.seq + '"]'); if (!el) return;
     var l = REC.team[s.seq] || [];
-    $('[data-picked]', el).innerHTML = l.map(function (e) { return '<span class="pp">' + esc(pname(e)) + ' <small class="muted">' + esc(e) + '</small><button data-rm="' + esc(e) + '" title="นำออก">' + ic('x') + '</button></span>'; }).join('');
+    $('[data-picked]', el).innerHTML = l.map(function (e) { var st = personState(regOf(e), REC.caseDate); return '<span class="pp' + (st.block ? ' bad' : st.warn ? ' warn' : '') + '"' + (st.text ? ' title="' + esc(st.text) + '"' : '') + '>' + esc(pname(e)) + ' <small>' + esc(e) + '</small>' + (st.text ? ' <small class="pst">' + esc(st.text) + '</small>' : '') + '<button type="button" data-rm="' + esc(e) + '" title="นำออก" aria-label="นำออก">' + ic('x') + '</button></span>'; }).join('');
+    var full = l.length >= s.maxCount;
     $('[data-cnt]', el).textContent = l.length + '/' + s.maxCount;
+    $('[data-cnt]', el).className = 'cnt' + (full ? ' full' : '');
     el.classList.toggle('req-miss', s.required && !l.length);
-    $('[data-pk]', el).style.display = l.length >= s.maxCount ? 'none' : '';
-    var used = {}; Object.keys(REC.team).forEach(function (k) { (REC.team[k] || []).forEach(function (e) { used[e] = 1; }); });
-    $('[data-quick]', el).innerHTML = l.length >= s.maxCount ? '' : tagged.filter(function (t) { return !used[t.empCode]; }).slice(0, 14).map(function (t) { return '<button data-q="' + esc(t.empCode) + '" title="' + esc(t.position || '') + '">' + esc(String(t.name).replace(/^(นางสาว|นาง|นาย|พว\.|น\.ส\.)\s*/, '')) + '</button>'; }).join('');
+    $('[data-pk]', el).style.display = full ? 'none' : '';
+    var ex = {}; l.forEach(function (e) { ex[e] = 1; }); if (s.kind !== 'SUPPORT') Object.assign(ex, usedMain(s.seq));
+    var sug = full ? [] : regSearch('', { hrCode: s.hrCode, unit: REC.unitId, date: REC.caseDate, exclude: ex }).filter(function (x) { return x.cnt > 0 && !x.state.block; }).slice(0, 6);
+    $('[data-quick]', el).innerHTML = sug.length ? '<span class="tiny muted">บ่อย:</span>' + sug.map(function (t) { return '<button type="button" data-q="' + esc(t.e) + '" title="' + esc(t.n + ' · เคยเบิกตำแหน่งนี้ ' + t.cnt + ' ครั้ง') + '">' + esc(stripTitle(t.n)) + '</button>'; }).join('') : '';
     $$('[data-rm]', el).forEach(function (b) { b.onclick = function () { REC.team[s.seq] = l.filter(function (x) { return x !== b.dataset.rm; }); renderSeats(); refreshSum(); }; });
-    $$('[data-q]', el).forEach(function (b) { b.onclick = function () { addToSeat(s, b.dataset.q); }; });
+    $$('[data-q]', el).forEach(function (b) { b.onclick = function () { PEOPLE[b.dataset.q] = PEOPLE[b.dataset.q] || { name: regOf(b.dataset.q).n }; addToSeat(s, b.dataset.q); }; });
   });
 }
 function recIssues() {
   var r = REC, out = [], p = procOf(r.hsCode);
   if (!r.caseDate) out.push(['err', 'ระบุวันที่ทำหัตถการ']); else if (r.caseDate > today()) out.push(['err', 'วันที่ต้องไม่เกินวันนี้']);
+  if (!r.unitId) out.push(['err', 'เลือกประเภท (หน่วย)']);
   if (!p) out.push(['err', 'เลือกหัตถการ']);
   if (!/^[0-9\/]{3,15}$/.test(String(r.hn).trim())) out.push(['err', 'กรอก HN']);
   if (String(r.patientName).trim().length < 3) out.push(['err', 'กรอกชื่อผู้ป่วย']);
@@ -197,7 +247,9 @@ function recIssues() {
   if (r.an && !/^\d{3,12}$/.test(String(r.an).trim())) out.push(['err', 'AN ต้องเป็นตัวเลข']);
   if (r.admitDate && !r.an) out.push(['warn', 'มีวันที่ Admit แต่ยังไม่กรอก AN']);
   if (r.patho && !(+r.pathoPieces >= 1 && +r.pathoPieces <= 99)) out.push(['err', 'กรอกจำนวนชิ้นเนื้อ']);
-  if (p) seatsOf(r.hsCode).forEach(function (s) { var n = (r.team[s.seq] || []).length; if (s.required && !n) out.push(['err', 'ที่นั่ง "' + s.seat + '" ยังว่าง']); else if (n < s.maxCount) out.push(['warn', s.seat + ' ' + n + '/' + s.maxCount + ' คน']); });
+  var people = [r.doctor1, r.doctor2]; Object.keys(r.team).forEach(function (k) { people = people.concat(r.team[k] || []); });
+  people.filter(function (e, i, a) { return e && a.indexOf(e) === i; }).forEach(function (e) { var st = personState(regOf(e), r.caseDate); if (st.block) out.push(['err', pname(e) + ' ' + st.text + ' (ทำหัตถการได้ก่อนวันนั้นเท่านั้น)']); else if (st.warn) out.push(['warn', pname(e) + ' · ' + st.text]); });
+  if (p) seatsOf(r.hsCode).forEach(function (s) { var n = (r.team[s.seq] || []).length; if (s.required && !n) out.push(['err', 'ตำแหน่ง "' + s.seat + '" ยังว่าง']); else if (n < s.maxCount) out.push(['warn', s.seat + ' ' + n + '/' + s.maxCount + ' คน']); });
   var ym = String(r.caseDate).slice(0, 7), rd = S.boot.round || {};
   if (!r.caseId && rd.previous && ym === rd.previous.payRound && RST_ORDER.indexOf(rd.previous.status) >= 3) out.push(['info', 'รอบ ' + thYm(ym) + ' ส่ง HR แล้ว → เคสนี้จะเป็น "ตกเบิก" ในรอบถัดไป']);
   return out;
@@ -208,11 +260,13 @@ function refreshSum() {
   if ($('#r-los')) $('#r-los').value = los === '' ? '' : los;
   var comp = 0, n = 0; if (p) seatsOf(r.hsCode).forEach(function (s) { var k = (r.team[s.seq] || []).length; n += k; comp += k * s.rate; });
   var iss = recIssues(), errs = iss.filter(function (x) { return x[0] === 'err'; }).length;
-  box.innerHTML = '<div class="sumrow"><span class="muted">หัตถการ</span><b>' + (p ? esc(p.hsCode) : '—') + '</b></div>' +
+  box.innerHTML = '<div class="sumrow"><span class="muted">วันที่</span><b>' + (r.caseDate ? thDate(r.caseDate) : '—') + '</b></div>' +
+    '<div class="sumrow"><span class="muted">ประเภท</span><b>' + (r.unitId ? uchip(r.unitId) : '—') + '</b></div>' +
+    '<div class="sumrow"><span class="muted">หัตถการ</span><b class="code">' + (p ? esc(p.hsCode) : '—') + '</b></div>' +
     '<div class="sumrow"><span class="muted">ผู้ปฏิบัติงาน</span><b>' + n + ' คน</b></div>' +
     (money() ? '<div class="sumrow"><span class="muted">ค่าตอบแทนรวม</span><span class="big">' + baht(comp) + '</span></div>' : '') +
-    '<div class="mt8">' + (iss.length ? iss.map(function (x) { return '<div class="note ' + (x[0] === 'err' ? 'err' : x[0] === 'warn' ? 'warn' : 'info') + ' mt8" style="padding:7px 10px">' + ic(x[0] === 'err' ? 'alert' : 'info') + '<div class="small">' + esc(x[1]) + '</div></div>'; }).join('') : '<div class="note ok">' + ic('check') + '<div>พร้อมบันทึก</div></div>') + '</div>';
-  var b = $('#r-save'); if (b) b.disabled = errs > 0;
+    '<div class="issues">' + (iss.length ? iss.map(function (x) { return '<div class="iss ' + x[0] + '">' + ic(x[0] === 'err' ? 'alert' : 'info') + '<span>' + esc(x[1]) + '</span></div>'; }).join('') : '<div class="iss ok">' + ic('check') + '<span>พร้อมบันทึก</span></div>') + '</div>';
+  var b = $('#r-save'); if (b) { b.disabled = errs > 0; b.title = errs ? 'ยังมี ' + errs + ' รายการที่ต้องแก้' : ''; }
 }
 function recPayload(confirmDup) {
   var r = REC, team = Object.keys(r.team).map(function (k) { return { seq: +k, empCodes: r.team[k] }; });
@@ -232,11 +286,14 @@ function saveRec(btn, confirmDup) {
     S.cache = {};
     var c = d.case;
     toast((REC.caseId ? 'บันทึกการแก้ไขแล้ว' : 'บันทึกเคสแล้ว') + ' · ' + c.caseId + (d.late ? ' · ตกเบิก รอบ ' + thYm(d.payRound) : ''), 'ok', 4500);
+    (d.warns || []).forEach(function (w) { toast(w, 'warn', 8000); });
+    loadRegistry().catch(function () { });
     if (REC.caseId) { location.hash = '#/cases/' + c.payRound; return; }
     var keep = $('#r-keep') && $('#r-keep').checked;
     REC = keep ? blankRec(REC) : blankRec();
     drawRec($('#page'));
     showLastSaved(c, d);
+    window.scrollTo(0, 0);
   }).catch(function (e) { busy(btn, false); errToast(e); });
 }
 function showLastSaved(c, d) {
@@ -245,24 +302,24 @@ function showLastSaved(c, d) {
 }
 
 /* =================================================================== รายการเคส */
-var CF = null;
+var CF = null, CASE_IDS = [];
 PAGES.cases = function (args) {
   CF = CF || { ym: thisYm(), by: 'pay', unitId: '', hsCode: '', q: '', late: false, flagged: false };
   if (args && /^\d{4}-\d{2}$/.test(args[0])) CF.ym = args[0];
-  var pg = shell('รายการเคส', 'ค้นหา แก้ไข ลบ และดูประวัติ', isRecorder() ? '<a class="btn primary" href="#/record">' + ic('plus') + ' บันทึกเคสใหม่</a>' : '');
-  pg.innerHTML = '<div class="filters"><select class="inp" id="c-ym" style="width:auto">' + monthOptions(30, 0, CF.ym) + '</select>' + seg('c-by', [['pay', 'ตามรอบจ่าย'], ['work', 'ตามวันทำหัตถการ']], CF.by) +
-    '<select class="inp" id="c-unit" style="width:auto">' + unitOptions(CF.unitId, true) + '</select>' +
-    '<select class="inp" id="c-hs" style="width:auto;max-width:240px"><option value="">ทุกหัตถการ</option>' + M().procs.map(function (p) { return '<option value="' + esc(p.hsCode) + '"' + (p.hsCode === CF.hsCode ? ' selected' : '') + '>' + esc(p.hsCode) + ' · ' + esc(p.name) + '</option>'; }).join('') + '</select>' +
-    '<input class="inp search" id="c-q" style="width:200px" placeholder="ค้น HN / AN / ชื่อ / เลขเคส" value="' + esc(CF.q) + '">' +
+  var pg = shell('รายการเคส', 'ค้นหา ตรวจสอบ แก้ไข · กดที่แถวเพื่อดูรายละเอียด', isRecorder() ? '<a class="btn primary" href="#/record">' + ic('plus') + '<span class="hide-sm"> บันทึกเคสใหม่</span></a>' : '');
+  pg.innerHTML = '<div class="filters card-f"><div class="frow"><select class="inp" id="c-ym" aria-label="เดือน">' + monthOptions(30, 0, CF.ym) + '</select>' + seg('c-by', [['pay', 'ตามรอบจ่าย'], ['work', 'ตามวันทำหัตถการ']], CF.by) +
+    '<select class="inp" id="c-unit" aria-label="หน่วย">' + unitOptions(CF.unitId, true) + '</select>' +
+    '<select class="inp" id="c-hs" aria-label="หัตถการ"><option value="">ทุกหัตถการ</option>' + M().procs.filter(function (p) { return !CF.unitId || p.unitId === CF.unitId; }).map(function (p) { return '<option value="' + esc(p.hsCode) + '"' + (p.hsCode === CF.hsCode ? ' selected' : '') + '>' + esc(p.hsCode) + ' · ' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="frow"><div class="search"><svg class="i" viewBox="0 0 24 24">' + ICONS.search + '</svg><input class="inp" id="c-q" placeholder="ค้น HN / AN / ชื่อผู้ป่วย / เลขเคส" value="' + esc(CF.q) + '"></div>' +
     '<label class="switch small"><input type="checkbox" id="c-late"' + (CF.late ? ' checked' : '') + '> ตกเบิก</label><label class="switch small"><input type="checkbox" id="c-flag"' + (CF.flagged ? ' checked' : '') + '> มีข้อสังเกต</label>' +
-    '<button class="btn sm" id="c-xls">' + ic('download') + ' Excel</button></div><div id="c-list">' + loadingHtml() + '</div>';
+    '<button class="btn sm" id="c-xls">' + ic('download') + ' Excel</button></div></div><div id="c-list">' + loadingHtml() + '</div>';
   var load = function () {
     var key = 'cases:' + JSON.stringify(CF);
     cached(key, function () { return api('listCases', { ym: CF.ym, by: CF.by === 'work' ? 'work' : 'pay', unitId: CF.unitId, hsCode: CF.hsCode, q: CF.q, late: CF.late, flagged: CF.flagged, limit: 3000 }); }, drawCases).catch(function (e) { $('#c-list').innerHTML = emptyHtml(e.message, 'alert'); });
   };
   $('#c-ym').onchange = function () { CF.ym = this.value; load(); };
   onSeg('c-by', function (v) { CF.by = v; load(); });
-  $('#c-unit').onchange = function () { CF.unitId = this.value; load(); };
+  $('#c-unit').onchange = function () { CF.unitId = this.value; CF.hsCode = ''; PAGES.cases(); };
   $('#c-hs').onchange = function () { CF.hsCode = this.value; load(); };
   $('#c-q').oninput = debounce(function () { CF.q = $('#c-q').value.trim(); load(); }, 400);
   $('#c-late').onchange = function () { CF.late = this.checked; load(); };
@@ -270,53 +327,110 @@ PAGES.cases = function (args) {
   $('#c-xls').onclick = function () { exportCasesXlsx(S.cache['cases:' + JSON.stringify(CF)]); };
   load();
 };
+function actFlags(fl) { return (fl || []).filter(function (f) { return f && !INFO_FLAGS[f]; }); }
 function drawCases(d) {
   var box = $('#c-list'); if (!box) return;
-  if (!d.rows.length) { box.innerHTML = emptyHtml('ไม่พบเคสตามเงื่อนไข', 'case'); return; }
-  var tot = d.rows.reduce(function (s, x) { return s + (+x.comp || 0); }, 0);
-  box.innerHTML = '<div class="row between mb12 small muted"><span>' + nf(d.total) + ' เคส' + (d.total > d.rows.length ? ' (แสดง ' + nf(d.rows.length) + ')' : '') + '</span>' + (money() ? '<span>ค่าตอบแทนรวม <b class="num">' + baht(tot) + '</b> บาท</span>' : '') + '</div>' +
-    '<div class="tbl compact"><table><thead><tr><th>วันที่</th><th>หน่วย</th><th>HN</th><th class="l">ผู้ป่วย</th><th class="l">หัตถการ</th><th class="l">แพทย์</th><th>ทีม</th>' + (money() ? '<th>บาท</th>' : '') + '<th>รอบจ่าย</th><th class="l">ข้อสังเกต</th></tr></thead><tbody>' +
+  if (!d.rows.length) { box.innerHTML = emptyHtml('ไม่พบเคสตามเงื่อนไข', 'case'); CASE_IDS = []; return; }
+  CASE_IDS = d.rows.map(function (x) { return x.caseId; });
+  var tot = d.rows.reduce(function (s, x) { return s + (+x.comp || 0); }, 0), rs = {};
+  d.rows.forEach(function (x) { rs[x.payRound] = d.rounds[x.payRound] || 'OPEN'; });
+  box.innerHTML = '<div class="listbar"><span><b class="num">' + nf(d.total) + '</b> เคส' + (d.total > d.rows.length ? ' (แสดง ' + nf(d.rows.length) + ')' : '') + '</span>' +
+    Object.keys(rs).sort().map(function (k) { return '<span class="muted">รอบ ' + shortYm(k) + ' ' + stChip(rs[k]) + '</span>'; }).join('') +
+    (money() ? '<span class="grow r">ค่าตอบแทนรวม <b class="num">' + baht(tot) + '</b> บาท</span>' : '') + '</div>' +
+    '<div class="tbl"><table class="t clist"><thead><tr><th>วันที่</th><th>หน่วย</th><th>ผู้ป่วย</th><th>หัตถการ</th><th>แพทย์</th><th class="c">ทีม</th>' + (money() ? '<th class="r">บาท</th>' : '') + '<th>สถานะ</th></tr></thead><tbody>' +
     d.rows.map(function (x) {
-      return '<tr class="click' + (x.flags.some(function (f) { return BLOCK[f]; }) ? ' flagrow' : '') + '" data-id="' + esc(x.caseId) + '"><td>' + thDate(x.caseDate) + '</td><td>' + uchip(x.unitId) + '</td><td class="num">' + esc(x.hn) + '</td><td>' + esc(x.patientName) + '</td><td>' + esc(x.hsCode) + '<div class="tiny muted">' + esc(x.hsName) + '</div></td><td>' + esc(x.doctor1Name) + '</td><td class="num">' + x.teamN + '</td>' +
-        (money() ? '<td class="num r">' + baht(x.comp) + '</td>' : '') + '<td>' + shortYm(x.payRound) + (x.late ? ' <span class="chip late">ตกเบิก</span>' : '') + ' ' + stChip(d.rounds[x.payRound] || 'OPEN') + '</td><td>' + flagChips(x.flags.filter(function (f) { return f !== 'DUP_HN' || true; })) + (x.patho ? ' <span class="chip gray">Patho</span>' : '') + (x.source !== 'SYS' ? ' <span class="chip gray">' + (x.source === 'OLD' ? 'ระบบเดิม' : x.source) + '</span>' : '') + '</td></tr>';
+      var af = actFlags(x.flags), blk = af.some(function (f) { return BLOCK[f]; });
+      var stt = (x.late ? '<span class="chip late">ตกเบิก ' + shortYm(x.payRound) + '</span>' : '') +
+        (af.length ? '<span class="chip ' + (blk ? 'flag' : 'warnf') + '" title="' + esc(af.map(function (f) { return FLAG_TH[f] || f; }).join(' · ')) + '">' + ic(blk ? 'alert' : 'flag') + af.length + ' ข้อสังเกต</span>' : '') +
+        (x.patho ? '<span class="chip gray" title="ส่งชิ้นเนื้อ">Patho</span>' : '') + (x.source === 'OLD' ? '<span class="chip gray" title="ย้ายจากระบบเดิม">ระบบเดิม</span>' : '');
+      return '<tr class="click' + (blk ? ' flagrow' : '') + '" data-id="' + esc(x.caseId) + '">' +
+        '<td data-l="วันที่" class="nowrap">' + thDate(x.caseDate) + '</td><td data-l="หน่วย">' + uchip(x.unitId) + '</td>' +
+        '<td data-l="ผู้ป่วย" class="cell2"><b class="num">' + esc(x.hn) + '</b><span class="ell">' + esc(x.patientName) + '</span></td>' +
+        '<td data-l="หัตถการ" class="cell2"><b class="code">' + esc(x.hsCode) + '</b><span class="ell" title="' + esc(x.hsName) + '">' + esc(x.hsName) + '</span></td>' +
+        '<td data-l="แพทย์" class="ell1" title="' + esc(x.doctor1Name) + '">' + esc(shortName(x.doctor1Name)) + '</td><td data-l="ทีม" class="c num">' + x.teamN + '</td>' +
+        (money() ? '<td data-l="บาท" class="r num">' + baht(x.comp) + '</td>' : '') + '<td data-l="สถานะ" class="stt">' + (stt || '<span class="muted tiny">—</span>') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
-  $$('tr[data-id]', box).forEach(function (tr) { tr.onclick = function () { openCase(tr.dataset.id); }; });
+  $$('tr[data-id]', box).forEach(function (tr) { tr.onclick = function () { openCase(tr.dataset.id, CASE_IDS); }; });
 }
 function exportCasesXlsx(d) {
   if (!d || !d.rows.length) return toast('ไม่มีข้อมูล', 'warn');
   var head = ['เลขเคส', 'วันที่', 'หน่วย', 'HN', 'ผู้ป่วย', 'สิทธิ', 'AN', 'Admit', 'Discharge', 'LOS', 'Ward', 'รหัสหัตถการ', 'หัตถการ', 'ดมยา', 'แพทย์', 'แพทย์ 2', 'Patho', 'ชิ้นเนื้อ', 'จำนวนทีม'].concat(money() ? ['ค่าตอบแทน'] : []).concat(['รอบจ่าย', 'ตกเบิก', 'ข้อสังเกต', 'หมายเหตุ']);
-  var rows = d.rows.map(function (x) { return [x.caseId, x.caseDate, x.unitId, x.hn, x.patientName, x.rights1, x.an, x.admitDate, x.dischargeDate, x.los === '' ? '' : +x.los, x.ward, x.hsCode, x.hsName, x.anesthesia, x.doctor1Name, x.doctor2Name, x.patho ? 'ส่ง' : '', x.pathoPieces === '' ? '' : +x.pathoPieces, x.teamN].concat(money() ? [x.comp] : []).concat([x.payRound, x.late ? 'ใช่' : '', x.flags.map(function (f) { return FLAG_TH[f] || f; }).join(', '), x.note]); });
-  var ws = XLSX.utils.aoa_to_sheet([head].concat(rows)), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'เคส');
+  var rows = d.rows.map(function (x) { return [x.caseId, x.caseDate, x.unitId, x.hn, x.patientName, x.rights1, x.an, x.admitDate, x.dischargeDate, x.los === '' ? '' : +x.los, x.ward, x.hsCode, x.hsName, x.anesthesia, x.doctor1Name, x.doctor2Name, x.patho ? 'ส่ง' : '', x.pathoPieces === '' ? '' : +x.pathoPieces, x.teamN].concat(money() ? [x.comp] : []).concat([x.payRound, x.late ? 'ใช่' : '', actFlags(x.flags).map(function (f) { return FLAG_TH[f] || f; }).join(', '), x.note]); });
+  var aoa = [head].concat(rows); aoa.push([]); aoa.push([printedLine('X')]);
+  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'เคส');
   XLSX.writeFile(wb, 'SMC-Procedure_เคส_' + CF.ym + '.xlsx');
+  api('logExport', { payRound: CF.ym, kind: 'casesXlsx', detail: { rows: rows.length, ref: LAST_PRINT.ref } }).catch(function () { });
 }
 
-/* =================================================================== รายละเอียดเคส */
-function openCase(id) {
-  var d = drawer('<div class="mh" style="display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--line)"><h3 style="flex:1">เคส ' + esc(id) + '</h3><button class="btn ghost icon sm" onclick="closeDrawer()">' + ic('x') + '</button></div><div style="padding:18px 20px" id="cd">' + loadingHtml() + '</div>');
-  api('getCase', { caseId: id }).then(function (c) {
-    var kv = function (k, v) { return '<div class="sumrow"><span class="muted">' + k + '</span><span style="text-align:right">' + (v || '—') + '</span></div>'; };
-    $('#cd', d).innerHTML = '<div class="row mb12">' + uchip(c.unitId) + stChip(c.round.status) + (c.late ? '<span class="chip late">ตกเบิก → ' + esc(thYm(c.payRound)) + '</span>' : '') + flagChips(c.flags) + '</div>' +
-      kv('วันที่ทำหัตถการ', thDate(c.caseDate)) + kv('หัตถการ', esc(c.hsCode) + '<div class="tiny muted">' + esc(c.hsName) + ' · ' + esc(c.anesthesia) + '</div>') + kv('HN / ผู้ป่วย', esc(c.hn) + ' · ' + esc(c.patientName)) +
-      kv('สิทธิ', esc(c.rights1) + (c.rights2 ? ' / ' + esc(c.rights2) : '')) + kv('แพทย์', esc(c.doctor1Name) + (c.doctor2Name ? '<br>' + esc(c.doctor2Name) : '')) +
-      kv('AN · Ward', esc(c.an || '—') + ' · ' + esc(c.ward || '—')) + kv('Admit → Discharge', c.admitDate ? thDate(c.admitDate) + ' → ' + (c.dischargeDate ? thDate(c.dischargeDate) : '…') + (c.los !== '' ? ' (' + esc(c.los) + ' วัน)' : '') : '') +
-      kv('Patho', c.patho ? 'ส่ง ' + esc(c.pathoPieces) + ' ชิ้น' + (c.pathoNote ? ' · ' + esc(c.pathoNote) : '') : 'ไม่ส่ง') + kv('หมายเหตุ', esc(c.note)) +
-      '<h4 class="mt16 mb8">ทีม (' + c.team.length + ' คน)' + (money() ? ' · ' + baht(c.comp) + ' บาท' : '') + '</h4><div class="tbl compact"><table><tbody>' + c.team.map(function (t) { return '<tr><td>' + esc(t.seat) + '<div class="tiny muted">' + esc(t.hrCode) + '</div></td><td>' + esc(t.empName) + '<div class="tiny muted">' + esc(t.empCode || 'ไม่มีรหัส') + '</div></td>' + (money() ? '<td class="r num">' + baht(t.rate) + '</td>' : '') + '</tr>'; }).join('') + '</tbody></table></div>' +
-      '<p class="tiny muted mt8">บันทึกโดย ' + esc(c.createdBy) + ' · ' + thDate(c.createdAt, true) + (c.updatedAt && c.updatedAt !== c.createdAt ? ' · แก้ล่าสุด ' + esc(c.updatedBy) + ' ' + thDate(c.updatedAt, true) : '') + ' · ' + (c.source === 'OLD' ? 'ย้ายจากระบบเดิม' : 'ระบบใหม่') + '</p>' +
-      (!c.canEdit && c.editMsg ? '<div class="note warn mt8">' + ic('lock') + '<div class="small">' + esc(c.editMsg) + '</div></div>' : '') +
-      '<div class="row mt16">' + (c.canEdit && isRecorder() ? '<a class="btn primary" href="#/record/' + encodeURIComponent(c.caseId) + '">' + ic('edit') + ' แก้ไข</a><button class="btn" id="cd-copy">' + ic('copy') + ' ใช้เป็นต้นแบบ</button><button class="btn danger" id="cd-del">' + ic('trash') + ' ลบ</button>' : '') + '<button class="btn ghost" id="cd-hist">' + ic('history') + ' ประวัติ</button></div><div id="cd-h"></div>';
-    var cp = $('#cd-copy', d); if (cp) cp.onclick = function () {
-      var t = {}; c.team.forEach(function (m) { (t[m.seq] = t[m.seq] || []).push(m.empCode); PEOPLE[m.empCode] = { name: m.empName }; });
-      PEOPLE[c.doctor1] = PEOPLE[c.doctor1] || { name: c.doctor1Name };
-      REC = blankRec({ caseDate: c.caseDate, hsCode: c.hsCode, doctor1: c.doctor1, doctor2: c.doctor2, team: t }); location.hash = '#/record'; route();
-    };
-    var del = $('#cd-del', d); if (del) del.onclick = function () {
-      promptBox('ลบเคส ' + c.caseId, 'เหตุผลการลบ', { ok: 'ลบเคส', cls: 'danger', html: '<div class="note warn mb12">' + ic('alert') + '<div>ลบแล้วระบบเก็บประวัติไว้ แต่เคสจะไม่ถูกนับในรอบ</div></div>' }).then(function (why) {
-        if (!why) return; api('deleteCase', { caseId: c.caseId, reason: why }).then(function () { S.cache = {}; toast('ลบเคสแล้ว', 'ok'); closeDrawer(); route(); }).catch(errToast);
-      });
-    };
-    $('#cd-hist', d).onclick = function () {
-      $('#cd-h', d).innerHTML = loadingHtml();
-      api('caseHistory', { caseId: c.caseId }).then(function (h) { $('#cd-h', d).innerHTML = '<div class="mt12">' + (h.length ? h.map(function (x) { return '<div class="sumrow small"><span>' + thDate(x.ts, true) + ' · ' + esc(x.actorName || x.actor) + '</span><b>' + esc(x.action) + '</b></div>' + (x.reason ? '<div class="tiny muted">เหตุผล: ' + esc(x.reason) + '</div>' : ''); }).join('') : emptyHtml('ไม่มีประวัติ')) + '</div>'; });
-    };
-  }).catch(function (e) { $('#cd', d).innerHTML = emptyHtml(e.message, 'alert'); });
+/* =================================================================== ป๊อปอัปรายละเอียดเคส (กลางจอ · เลื่อนเคสก่อน/ถัดไปได้) */
+function openCase(id, ids) {
+  ids = ids || [id];
+  var old = $('.modal-bg.case-pop'); if (old) old.remove();
+  var ui = modal({ title: 'เคส <span id="cp-id">' + esc(id) + '</span>', body: '<div id="cp-b">' + loadingHtml() + '</div>', cls: 'case', buttons: [] });
+  ui.el.classList.add('case-pop');
+  var mh = $('.mh', ui.el);
+  mh.insertAdjacentHTML('beforeend', '');
+  var nav = document.createElement('div'); nav.className = 'cp-nav';
+  nav.innerHTML = '<button class="btn sm ghost" id="cp-prev" title="เคสก่อนหน้า (←)">' + ic('chevl') + '</button><span class="tiny muted" id="cp-pos"></span><button class="btn sm ghost" id="cp-next" title="เคสถัดไป (→)">' + ic('chev', 'rot') + '</button>';
+  mh.insertBefore(nav, $('[data-x]', mh));
+  var cur = ids.indexOf(id);
+  var show = function (k) {
+    cur = k; var cid = ids[k]; $('#cp-id', ui.el).textContent = cid;
+    $('#cp-pos', ui.el).textContent = ids.length > 1 ? (k + 1) + ' / ' + ids.length : '';
+    $('#cp-prev', ui.el).disabled = k <= 0; $('#cp-next', ui.el).disabled = k >= ids.length - 1;
+    nav.style.display = ids.length > 1 ? '' : 'none';
+    $('#cp-b', ui.el).innerHTML = loadingHtml();
+    api('getCase', { caseId: cid }).then(function (c) { if (ids[cur] === cid) drawCasePop(ui, c); }).catch(function (e) { $('#cp-b', ui.el).innerHTML = emptyHtml(e.message, 'alert'); });
+  };
+  $('#cp-prev', ui.el).onclick = function () { if (cur > 0) show(cur - 1); };
+  $('#cp-next', ui.el).onclick = function () { if (cur < ids.length - 1) show(cur + 1); };
+  var onKey = function (e) { if (!document.body.contains(ui.el)) return document.removeEventListener('keydown', onKey); if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName)) return; if (e.key === 'ArrowLeft') $('#cp-prev', ui.el).click(); if (e.key === 'ArrowRight') $('#cp-next', ui.el).click(); };
+  document.addEventListener('keydown', onKey);
+  show(cur < 0 ? 0 : cur);
 }
+var FLAG_HELP = {
+  NAME_FIXED: 'เคสนี้ย้ายมาจากระบบเดิม ซึ่งเก็บรายชื่อทีมเป็น "ชื่อ" ไม่มีรหัสพนักงาน ตอนย้ายข้อมูลระบบจึงหารหัสพนักงานจากชื่อให้อัตโนมัติ (เช่น คนที่เปลี่ยนนามสกุล) — เป็นข้อมูลบอกที่มาเท่านั้น ไม่ต้องแก้ไขอะไร',
+  R105_SWAP: 'ระบบเดิมบันทึกรหัส R105-5 กับ R105-6 สลับกัน (อัตราเท่ากัน ยอดเงินไม่ต่าง) — ตกลงไว้ว่าไม่แก้ย้อนหลัง',
+  AN_MISMATCH: 'ชนิดดมยาที่ระบบเดิมบันทึกไว้ ไม่ตรงกับรหัสหัตถการ — ระบบใหม่กำหนดจากรหัสหัตถการให้แล้ว',
+  DUP_HN: 'มี HN นี้ หัตถการเดียวกัน วันเดียวกันอีกเคส ผู้บันทึกยืนยันแล้วว่าเป็นการทำซ้ำจริง'
+};
+function drawCasePop(ui, c) {
+  var kv = function (k, v) { return '<div class="kv2"><span>' + k + '</span><b>' + (v || '<span class="muted">—</span>') + '</b></div>'; };
+  var af = actFlags(c.flags), inf = (c.flags || []).filter(function (f) { return INFO_FLAGS[f]; });
+  var bySeat = []; c.team.forEach(function (t) { var g = bySeat.filter(function (x) { return x.seq === t.seq; })[0]; if (!g) bySeat.push(g = { seq: t.seq, seat: t.seat, hrCode: t.hrCode, rate: t.rate, list: [] }); g.list.push(t); });
+  $('#cp-b', ui.el).innerHTML = '<div class="cp-head">' + uchip(c.unitId) + stChip(c.round.status) + (c.late ? '<span class="chip late">ตกเบิก → ' + esc(thYm(c.payRound)) + '</span>' : '<span class="chip gray">รอบจ่าย ' + esc(thYm(c.payRound)) + '</span>') + (c.source === 'OLD' ? '<span class="chip gray">ย้ายจากระบบเดิม</span>' : '') + '</div>' +
+    (af.length ? '<div class="note warn mt12">' + ic('flag') + '<div><b>ข้อสังเกต</b><br>' + af.map(function (f) { return '• ' + esc(FLAG_TH[f] || f); }).join('<br>') + '</div></div>' : '') +
+    '<div class="cp-grid mt12"><div class="cp-box"><h4>' + ic('case') + ' หัตถการ</h4>' +
+      kv('วันที่ทำ', thDate(c.caseDate)) + kv('หัตถการ', '<span class="code">' + esc(c.hsCode) + '</span><div class="tiny muted" style="font-weight:400">' + esc(c.hsName) + '</div>') + kv('ดมยา', esc(c.anesthesia)) +
+      kv('แพทย์', esc(c.doctor1Name || c.doctor1) + (c.doctor2Name ? '<div style="font-weight:400">' + esc(c.doctor2Name) + '</div>' : '')) +
+      kv('Patho', c.patho ? 'ส่ง ' + esc(c.pathoPieces) + ' ชิ้น' + (c.pathoNote ? ' · ' + esc(c.pathoNote) : '') : 'ไม่ส่ง') + kv('หมายเหตุ', esc(c.note)) + '</div>' +
+    '<div class="cp-box"><h4>' + ic('user') + ' ผู้ป่วย</h4>' + kv('HN', '<span class="num">' + esc(c.hn) + '</span>') + kv('ชื่อ–สกุล', esc(c.patientName)) + kv('สิทธิ', esc(c.rights1) + (c.rights2 ? '<div style="font-weight:400">' + esc(c.rights2) + '</div>' : '')) +
+      kv('AN', esc(c.an)) + kv('Ward', esc(c.ward)) + kv('Admit → D/C', c.admitDate ? thDate(c.admitDate) + ' → ' + (c.dischargeDate ? thDate(c.dischargeDate) : '…') + (c.los !== '' ? ' <span class="muted">(' + esc(c.los) + ' วัน)</span>' : '') : '') + '</div></div>' +
+    '<div class="cp-box mt12"><h4>' + ic('users') + ' ทีม ' + c.team.length + ' คน' + (money() ? ' · <span class="num">' + baht(c.comp) + '</span> บาท' : '') + '</h4><div class="cp-team">' +
+      bySeat.map(function (g) { return '<div class="cp-seat"><div class="cp-st"><b>' + esc(g.seat) + '</b><span class="tiny muted">' + esc(g.hrCode) + (money() && g.rate != null ? ' · ' + baht(g.rate) + ' บาท' : '') + '</span></div><div class="cp-ppl">' + g.list.map(function (t) { return '<span class="pp ro">' + esc(t.empName || '-') + ' <small>' + esc(t.empCode || 'ไม่มีรหัส') + '</small></span>'; }).join('') + '</div></div>'; }).join('') + '</div></div>' +
+    (inf.length ? '<div class="note gray mt12">' + ic('info') + '<div><b>หมายเหตุข้อมูล (ไม่ต้องแก้ไข)</b>' + inf.map(function (f) { return '<div class="mt8">• ' + esc(FLAG_HELP[f] || FLAG_TH[f] || f) + '</div>'; }).join('') + '</div></div>' : '') +
+    '<div class="cp-audit mt12">' + ic('history') + '<div>บันทึกโดย <b>' + esc(c.createdByName || c.createdBy) + '</b>' + (c.createdByName ? ' (' + esc(c.createdBy) + ')' : '') + ' เมื่อ ' + thDate(c.createdAt, true) + ' น.' +
+      (c.updatedAt && c.updatedAt !== c.createdAt && c.updatedBy !== 'MIGRATE' ? '<br>แก้ไขล่าสุดโดย <b>' + esc(c.updatedByName || c.updatedBy) + '</b> เมื่อ ' + thDate(c.updatedAt, true) + ' น. · ครั้งที่ ' + c.version : '') + '</div></div>' +
+    (!c.canEdit && c.editMsg ? '<div class="note warn mt12">' + ic('lock') + '<div class="small">' + esc(c.editMsg) + '</div></div>' : '') + '<div id="cd-h"></div>';
+  var mf = $('.mf', ui.el); if (!mf) { mf = document.createElement('div'); mf.className = 'mf'; $('.modal', ui.el).appendChild(mf); }
+  mf.innerHTML = '<button class="btn ghost" id="cd-hist">' + ic('history') + ' ประวัติ</button><span class="grow"></span>' +
+    (c.canEdit && isRecorder() ? '<button class="btn danger" id="cd-del">' + ic('trash') + '<span class="hide-sm"> ลบ</span></button><button class="btn" id="cd-copy">' + ic('copy') + '<span class="hide-sm"> ใช้เป็นต้นแบบ</span></button><a class="btn primary" id="cd-edit" href="#/record/' + encodeURIComponent(c.caseId) + '">' + ic('edit') + ' แก้ไข</a>' : '') +
+    '<button class="btn" data-close>ปิด</button>';
+  $('[data-close]', mf).onclick = ui.close;
+  var ed = $('#cd-edit', mf); if (ed) ed.onclick = function () { ui.close(); };
+  var cp = $('#cd-copy', mf); if (cp) cp.onclick = function () {
+    var t = {}; c.team.forEach(function (m) { (t[m.seq] = t[m.seq] || []).push(m.empCode); PEOPLE[m.empCode] = { name: m.empName }; });
+    PEOPLE[c.doctor1] = PEOPLE[c.doctor1] || { name: c.doctor1Name };
+    REC = blankRec({ caseDate: c.caseDate, unitId: c.unitId, hsCode: c.hsCode, doctor1: c.doctor1, doctor2: c.doctor2, team: t }); ui.close(); location.hash = '#/record'; route();
+  };
+  var del = $('#cd-del', mf); if (del) del.onclick = function () {
+    promptBox('ลบเคส ' + c.caseId, 'เหตุผลการลบ', { ok: 'ลบเคส', cls: 'danger', html: '<div class="note warn mb12">' + ic('alert') + '<div>ลบแล้วระบบเก็บประวัติไว้ แต่เคสจะไม่ถูกนับในรอบ</div></div>' }).then(function (why) {
+      if (!why) return; api('deleteCase', { caseId: c.caseId, reason: why }).then(function () { S.cache = {}; toast('ลบเคสแล้ว', 'ok'); ui.close(); route(); }).catch(errToast);
+    });
+  };
+  $('#cd-hist', mf).onclick = function () {
+    var h = $('#cd-h', ui.el); h.innerHTML = loadingHtml();
+    api('caseHistory', { caseId: c.caseId }).then(function (l) { h.innerHTML = '<div class="cp-box mt12"><h4>' + ic('history') + ' ประวัติการแก้ไข</h4>' + (l.length ? l.map(function (x) { return '<div class="sumrow small"><span>' + thDate(x.ts, true) + ' · ' + esc(x.actorName || x.actor) + '</span><b>' + esc(ACT_TH[x.action] || x.action) + '</b></div>' + (x.reason ? '<div class="tiny muted">เหตุผล: ' + esc(x.reason) + '</div>' : ''); }).join('') : emptyHtml('ไม่มีประวัติ')) + '</div>'; h.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  };
+}
+var ACT_TH = { CASE_ADD: 'บันทึกเคส', CASE_EDIT: 'แก้ไขเคส', CASE_DELETE: 'ลบเคส' };

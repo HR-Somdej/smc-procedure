@@ -1,6 +1,6 @@
 /* SMC-Procedure — sw.js : ติดตั้งเป็นแอปได้ + เปิดหน้าได้เร็ว · ไม่แตะคำขอไป Apps Script · ลองเน็ตก่อน เน็ตล่มใช้สำเนาในเครื่อง */
-var CACHE = 'smcp-2569-11-30.1';
-var CORE = ['./', 'index.html', 'style.css', 'app.js', 'pages-dash.js', 'pages-record.js', 'pages-rounds.js', 'pages-reports.js', 'pages-me.js', 'pages-settings.js', 'export.js', 'help.js', 'config.js', 'lib-xlsx.js', 'lib-jszip.js', 'icon-192.png', 'logo.jpg', 'manifest.webmanifest'];
+var CACHE = 'smcp-2569-12-02.1';
+var CORE = ['./', 'index.html', 'style.css', 'app.js', 'people.js', 'pages-dash.js', 'pages-record.js', 'pages-rounds.js', 'pages-reports.js', 'pages-me.js', 'pages-settings.js', 'export.js', 'help.js', 'config.js', 'lib-xlsx.js', 'lib-jszip.js', 'icon-192.png', 'logo.jpg', 'manifest.webmanifest'];
 self.addEventListener('install', function (e) { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(CORE).catch(function () { }); })); });
 self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('smcp-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
 self.addEventListener('fetch', function (e) {

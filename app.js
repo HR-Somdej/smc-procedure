@@ -1,12 +1,14 @@
 /* SMC-Procedure — app.js : แกนกลาง (เรียก API · ตัวช่วย · หน้าต่าง · เข้าสู่ระบบ · เมนู · เส้นทาง) */
 'use strict';
-var SP_BUILD = '2569-11-30.1';
-var SP_API_BUILD = '2569-11-30.1';
+var SP_BUILD = '2569-12-02.1';
+var SP_API_BUILD = '2569-12-02.1';
 var S = { token: null, boot: null, me: null, route: '', brand: null, cache: {} };
 var RST_TH = { OPEN: 'เปิดบันทึก', SUBMITTED: 'ส่งตรวจแล้ว', CONFIRMED: 'ยืนยันแล้ว', SENT: 'ส่ง HR แล้ว', LOCKED: 'ล็อกผลแล้ว' };
 var RST_ORDER = ['OPEN', 'SUBMITTED', 'CONFIRMED', 'SENT', 'LOCKED'];
 var FLAG_TH = { NO_EMP: 'มีที่นั่งที่ยังไม่มีรหัสพนักงาน', TEAM_PARTIAL: 'ทีมไม่ครบตามจำนวนสูงสุด', TEAM_EMPTY_REQ: 'ที่นั่งที่จำเป็นยังว่าง', MAIN_DUP: 'คนเดียวรับบทบาทหลักมากกว่า 1',
-  CODE_NOT_IN_MAP: 'รหัสรายได้ไม่ตรง Mapping ปัจจุบัน', R105_SWAP: 'R105-5/6 สลับ (ระบบเดิม · ไม่แก้ย้อนหลัง)', RATE_MISMATCH: 'อัตราไม่ตรงทะเบียนปัจจุบัน', AN_MISMATCH: 'ชนิดดมยาเดิมไม่ตรงรหัส', DUP_HN: 'HN ซ้ำวันเดียวกัน (ยืนยันแล้ว)', NAME_FIXED: 'เติมรหัสจากชื่อ (ย้ายข้อมูล)' };
+  CODE_NOT_IN_MAP: 'รหัสรายได้ไม่ตรง Mapping ปัจจุบัน', R105_SWAP: 'R105-5/6 สลับ (ระบบเดิม · ไม่แก้ย้อนหลัง)', RATE_MISMATCH: 'อัตราไม่ตรงทะเบียนปัจจุบัน', AN_MISMATCH: 'ชนิดดมยาเดิมไม่ตรงรหัส', DUP_HN: 'HN ซ้ำวันเดียวกัน (ยืนยันแล้ว)', NAME_FIXED: 'ระบบเดิมไม่มีรหัส · หารหัสจากชื่อให้', STAFF_LEFT: 'มีผู้พ้นสภาพก่อนวันทำหัตถการ' };
+/** ธงข้อมูล (ไม่ต้องแก้) — ไม่แสดงในรายการ · อธิบายในป๊อปอัปเคสเท่านั้น */
+var INFO_FLAGS = { DUP_HN: 1, NAME_FIXED: 1, R105_SWAP: 1, AN_MISMATCH: 1 };
 var BLOCK = { NO_EMP: 1, TEAM_EMPTY_REQ: 1, MAIN_DUP: 1 };
 
 /* =================================================================== ตัวช่วย */
@@ -45,7 +47,7 @@ function codeOf(c) { return M().codes.filter(function (x) { return x.hrCode === 
 function myUnits() { var e = S.me.editUnits; return M().units.filter(function (u) { return e === null || e.indexOf(u.unitId) >= 0; }); }
 function uchip(id) { var u = unitOf(id); return '<span class="uchip u-' + esc(id) + '"><i class="u-dot" style="background:var(--u)"></i>' + esc(u.shortName || id) + '</span>'; }
 function stChip(st) { return '<span class="chip ' + esc(st) + '">' + esc(RST_TH[st] || st) + '</span>'; }
-function flagChips(fl) { return (fl || []).filter(function (f) { return f; }).map(function (f) { return '<span class="chip ' + (BLOCK[f] ? 'flag' : 'warnf') + '" title="' + esc(FLAG_TH[f] || f) + '">' + ic(BLOCK[f] ? 'alert' : 'flag') + esc(FLAG_TH[f] || f) + '</span>'; }).join(' '); }
+function flagChips(fl) { return (fl || []).filter(function (f) { return f && !INFO_FLAGS[f]; }).map(function (f) { return '<span class="chip ' + (BLOCK[f] ? 'flag' : 'warnf') + '" title="' + esc(FLAG_TH[f] || f) + '">' + ic(BLOCK[f] ? 'alert' : 'flag') + esc(FLAG_TH[f] || f) + '</span>'; }).join(' '); }
 var AV_COL = ['#0F766E', '#12263A', '#5B7FD6', '#E39B3B', '#6d3fc7', '#0e7490', '#9d174d', '#4d7c0f'];
 function avatar(name, size) {
   var n = String(name || '?').replace(/^(นายแพทย์|แพทย์หญิง|นางสาว|นาย|นาง|พว\.|น\.ส\.)\s*/, ''), ch = n.charAt(0) || '?', h = 0;
@@ -100,6 +102,8 @@ var ICONS = {
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   flag: '<path d="M4 22V4"/><path d="M4 4h12l-2 4 2 4H4"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>', chevl: '<path d="m15 6-6 6 6 6"/>', menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  collapse: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M15 10l-2 2 2 2"/>', expand: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16M13 10l2 2-2 2"/>',
   db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>'
 };
 function ic(name, cls) { return '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
@@ -145,9 +149,10 @@ function toast(msg, type, ms) {
 function errToast(e) { toast(e && e.message ? e.message : String(e), 'err'); }
 function modal(opts) {
   var bg = document.createElement('div'); bg.className = 'modal-bg';
-  bg.innerHTML = '<div class="modal ' + (opts.wide ? 'wide' : '') + '" role="dialog"><div class="mh"><h3>' + (opts.title || '') + '</h3><button class="btn ghost icon sm" data-x aria-label="ปิด">' + ic('x') + '</button></div><div class="mb">' + (opts.body || '') + '</div>' + (opts.buttons && opts.buttons.length ? '<div class="mf"></div>' : '') + '</div>';
+  bg.innerHTML = '<div class="modal ' + (opts.wide ? 'wide ' : '') + (opts.cls || '') + '" role="dialog" aria-modal="true"><div class="mh"><h3>' + (opts.title || '') + '</h3><button class="btn ghost icon sm" data-x aria-label="ปิด">' + ic('x') + '</button></div><div class="mb">' + (opts.body || '') + '</div>' + (opts.buttons && opts.buttons.length ? '<div class="mf"></div>' : '') + '</div>';
   document.body.appendChild(bg);
-  var close = function () { bg.remove(); document.removeEventListener('keydown', onKey); if (opts.onClose) opts.onClose(); };
+  document.body.classList.add('noscroll');
+  var close = function () { bg.remove(); if (!$('.modal-bg')) document.body.classList.remove('noscroll'); document.removeEventListener('keydown', onKey); if (opts.onClose) opts.onClose(); };
   var onKey = function (e) { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   $('[data-x]', bg).onclick = close;
@@ -208,6 +213,15 @@ function unitOptions(cur, all, list) { return (all ? '<option value="">ทุก
 function downloadBlob(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
 function b64ToBlob(b64, mime) { var bin = atob(b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); return new Blob([arr], { type: mime }); }
 
+/* =================================================================== ท้ายเอกสาร (ออดิท): จัดพิมพ์โดย… เมื่อวันที่… เวลา… โดย… */
+var LAST_PRINT = { ref: '' };
+function printedLine(kind) {
+  var d = new Date(), z = function (n) { return ('0' + n).slice(-2); };
+  var ref = 'SP' + (kind || 'W') + '-' + String(d.getFullYear()).slice(2) + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '-' + String(S.me.empCode).slice(-4);
+  LAST_PRINT = { ref: ref, at: d };
+  return 'จัดพิมพ์โดยระบบ SMC-Procedure เมื่อวันที่ ' + d.getDate() + ' ' + TH_MONF[d.getMonth()] + ' ' + (d.getFullYear() + 543) + ' เวลา ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ' น. โดย ' + (S.me.name || '-') + ' (' + S.me.empCode + ') · เลขอ้างอิง ' + ref;
+}
+
 /* =================================================================== ธีมสว่าง/มืด */
 function applyTheme(t) { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; try { localStorage.setItem('sp_theme', t || ''); } catch (e) { } }
 function isDark() { var t = document.documentElement.dataset.theme; return t ? t === 'dark' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches); }
@@ -225,6 +239,7 @@ function logout(silent) {
 }
 function afterLogin(d) {
   S.token = d.token; saveSession(); applyBoot(d.boot);
+  if (window.loadRegistry) setTimeout(function () { loadRegistry().catch(function () { }); }, 600);
   if (!location.hash || location.hash.length < 3) location.hash = '#/' + homeRoute();
   route();
 }
@@ -280,26 +295,33 @@ function navItems() {
   L.push({ sec: 'ช่วยเหลือ' }, { r: 'help', t: 'วิธีใช้ & คำถามที่พบบ่อย', i: 'help', m: isViewer() ? '' : 'วิธีใช้' });
   return L;
 }
+function isMini() { var v = null; try { v = localStorage.getItem('sp_mini'); } catch (e) { } return v == null ? (innerWidth > 860 && innerWidth < 1180) : v === '1'; }
+function setMini(on) { try { localStorage.setItem('sp_mini', on ? '1' : '0'); } catch (e) { } document.body.classList.toggle('mini', !!on); var b = $('#b-mini'); if (b) { b.innerHTML = ic(on ? 'expand' : 'collapse'); b.title = on ? 'ขยายเมนู' : 'ย่อเมนู'; } }
+function openMobileNav(on) { document.body.classList.toggle('nav-open', !!on); }
 function shell(title, sub, actions) {
   var app = $('#app');
   if (!$('.shell', app)) {
-    app.innerHTML = '<div class="shell"><aside class="side"><div class="brand"><div class="logo">' + ic('sp') + '</div><div><b>SMC-Procedure</b><span>บันทึกหัตถการนอกเวลา<br>คลินิกพิเศษ รพ.สมเด็จฯ</span></div></div><nav class="nav" id="nav"></nav>' +
-      '<div class="me"><b>' + esc(S.me.name || S.me.empCode) + '</b>' + esc(S.me.rolesTh.filter(function (r) { return r !== 'บุคลากร' || S.me.roles.length === 1; }).join(' · ')) +
-      '<div class="row mt8"><button class="btn th-btn" id="b-th" title="สลับโหมดสว่าง/มืด">' + ic(isDark() ? 'sun' : 'moon') + '</button><a class="btn" href="' + esc((S.boot.app || {}).hrcUrl || '#') + '">' + ic('link') + ' HR Connect</a><button class="btn" id="b-out">' + ic('logout') + ' ออก</button></div>' +
-      '<div class="tiny" style="opacity:.6;margin-top:8px">รุ่น ' + SP_BUILD + '</div></div></aside>' +
-      '<main class="main"><div class="mobile-top"><div class="logo">' + ic('sp') + '</div><b>SMC-Procedure</b><button class="btn th-btn" id="m-th">' + ic(isDark() ? 'sun' : 'moon') + '</button><button class="btn" id="m-out" aria-label="ออกจากระบบ">' + ic('logout') + '</button></div><div id="topbar" class="topbar"></div><div id="page"></div></main></div><nav class="bottomnav" id="bnav"></nav>';
-    $('#b-out').onclick = function () { logout(); };
-    $('#m-out').onclick = function () { confirmBox('ออกจากระบบ', 'ต้องการออกจากระบบหรือไม่', 'ออกจากระบบ').then(function (y) { if (y) logout(); }); };
+    app.innerHTML = '<div class="shell"><aside class="side" id="side"><div class="brand"><div class="logo">' + ic('sp') + '</div><div class="bt"><b>SMC-Procedure</b><span>บันทึกหัตถการนอกเวลา · คลินิกพิเศษ</span></div><button class="mini-btn" id="b-mini" type="button"></button><button class="mini-btn m-close" id="b-mclose" type="button" aria-label="ปิดเมนู">' + ic('x') + '</button></div><nav class="nav" id="nav"></nav>' +
+      '<div class="me"><div class="me-who">' + avatar(S.me.name || S.me.empCode, 34) + '<div class="bt"><b>' + esc(S.me.name || S.me.empCode) + '</b><span>' + esc(S.me.rolesTh.filter(function (r) { return r !== 'บุคลากร' || S.me.roles.length === 1; }).join(' · ')) + '</span></div></div>' +
+      '<div class="me-act"><button class="btn th-btn" id="b-th" title="สลับโหมดสว่าง/มืด">' + ic(isDark() ? 'sun' : 'moon') + '</button><a class="btn" href="' + esc((S.boot.app || {}).hrcUrl || '#') + '" title="กลับ HR Connect">' + ic('link') + '<span class="bt"> HR Connect</span></a><button class="btn" id="b-out" title="ออกจากระบบ">' + ic('logout') + '<span class="bt"> ออก</span></button></div>' +
+      '<div class="tiny ver bt">รุ่น ' + SP_BUILD + '</div></div></aside><div class="side-bg" id="side-bg"></div>' +
+      '<main class="main"><div class="mobile-top"><button class="btn icon" id="m-menu" aria-label="เมนู">' + ic('menu') + '</button><div class="logo">' + ic('sp') + '</div><b>SMC-Procedure</b><button class="btn icon th-btn" id="m-th" aria-label="โหมดมืด">' + ic(isDark() ? 'sun' : 'moon') + '</button></div><div id="topbar" class="topbar"></div><div id="page"></div></main></div><nav class="bottomnav" id="bnav"></nav>';
+    $('#b-out').onclick = function () { confirmBox('ออกจากระบบ', 'ต้องการออกจากระบบหรือไม่', 'ออกจากระบบ').then(function (y) { if (y) logout(); }); };
     $$('.th-btn').forEach(function (b) { b.onclick = toggleTheme; });
+    $('#b-mini').onclick = function () { setMini(!document.body.classList.contains('mini')); };
+    $('#m-menu').onclick = function () { openMobileNav(true); };
+    $('#b-mclose').onclick = $('#side-bg').onclick = function () { openMobileNav(false); };
+    $('#nav').addEventListener('click', function (e) { if (e.target.closest('a')) openMobileNav(false); });
+    setMini(isMini());
   }
   renderNav();
-  $('#topbar').innerHTML = '<div class="grow"><h1>' + title + '</h1>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div><div class="row noprint">' + (actions || '') + '<button class="btn helpbtn" data-help="' + S.route + '" title="วิธีใช้หน้านี้">?</button></div>';
+  $('#topbar').innerHTML = '<div class="grow"><h1>' + title + '</h1>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div><div class="row nw noprint tb-act">' + (actions || '') + '<button class="btn helpbtn" data-help="' + S.route + '" title="วิธีใช้หน้านี้">?</button></div>';
   $('[data-help]', $('#topbar')).onclick = function () { if (window.showHelp) showHelp(S.route); };
   return $('#page');
 }
 function renderNav() {
   var r = S.route, items = navItems();
-  $('#nav').innerHTML = items.map(function (x) { return x.sec ? '<div class="sec">' + x.sec + '</div>' : '<a href="#/' + x.r + '" class="' + (r === x.r ? 'on' : '') + '">' + ic(x.i) + '<span>' + x.t + '</span>' + (x.badge ? '<em class="badge">' + x.badge + '</em>' : '') + '</a>'; }).join('');
+  $('#nav').innerHTML = items.map(function (x) { return x.sec ? '<div class="sec">' + x.sec + '</div>' : '<a href="#/' + x.r + '" class="' + (r === x.r ? 'on' : '') + '" title="' + esc(x.t) + '">' + ic(x.i) + '<span>' + x.t + '</span>' + (x.badge ? '<em class="badge">' + x.badge + '</em>' : '') + '</a>'; }).join('');
   var mob = items.filter(function (x) { return x.r && x.m; }).slice(0, 5);
   $('#bnav').innerHTML = mob.map(function (x) { return '<a href="#/' + x.r + '" class="' + (r === x.r ? 'on' : '') + '">' + ic(x.i) + '<span>' + x.m + '</span></a>'; }).join('');
   $('#bnav').style.display = mob.length > 1 ? '' : 'none';
@@ -315,7 +337,8 @@ function route() {
   var allowed = navItems().filter(function (x) { return x.r; }).map(function (x) { return x.r; });
   if (allowed.indexOf(name) < 0) name = homeRoute();
   S.route = name;
-  window.scrollTo(0, 0);
+  window.scrollTo(0, 0); openMobileNav(false);
+  $$('.modal-bg').forEach(function (m) { m.remove(); }); document.body.classList.remove('noscroll');
   try { (PAGES[name] || PAGES[homeRoute()])(parts.slice(1).map(decodeURIComponent)); } catch (e) { console.error(e); errToast(e); }
 }
 window.addEventListener('hashchange', route);
@@ -340,6 +363,7 @@ function start() {
       applyBoot(b); done();
       if (b.app && b.app.build !== SP_API_BUILD && isAdmin()) setTimeout(function () { toast('หลังบ้านเป็นรุ่น ' + b.app.build + ' แต่หน้าเว็บต้องการรุ่น ' + SP_API_BUILD + ' — กรุณา Deploy Apps Script รุ่นใหม่', 'warn', 9000); }, 800);
       route();
+      if (window.loadRegistry) setTimeout(function () { loadRegistry().catch(function () { }); }, 600);
     }).catch(function () { done(); S.token = null; trySso(function (m) { renderLogin('', m); }); });
   });
   setInterval(checkVersion, 600000);

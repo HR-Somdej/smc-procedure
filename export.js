@@ -15,6 +15,7 @@ function hrmiCombined(g, pr) {
     sum.push([f.unitId, f.hrCode, f.hrName, f.rows.length, f.count, f.total]); tc += f.count; ta += f.total;
   });
   sum.push(['', '', 'รวมทั้งหมด', '', tc, ta]);
+  var pl = printedLine('Z'); chk.push([]); chk.push([pl]); sum.push([]); sum.push([pl]);   // ออดิท: ผู้จัดพิมพ์ (ไม่ใส่ในไฟล์นำเข้า HRMi เพื่อคงรูปแบบเดิม)
   imp.push([]); imp.push(['รวม ' + g.files.length + ' รหัสรายได้ · ' + tc + ' ครั้ง · ' + ta.toLocaleString('en-US') + ' บาท']); imp.push([g.monthLabel.replace(/ (\d{4})/, ' พ.ศ. $1')]);
   var wb = XLSX.utils.book_new();
   [['นำเข้ารวม', imp], ['ตรวจสอบ', chk], ['สรุปรหัส', sum]].forEach(function (x) { var ws = XLSX.utils.aoa_to_sheet(x[1]); ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 40 }, { wch: 12 }, { wch: 30 }, { wch: 8 }, { wch: 12 }, { wch: 12 }]; XLSX.utils.book_append_sheet(wb, ws, x[0]); });

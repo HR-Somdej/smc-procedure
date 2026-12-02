@@ -2,12 +2,12 @@
 'use strict';
 var ROLE_TH = { ADMIN: 'แอดมิน / HR', CLINIC: 'ผู้บริหารคลินิก', UNIT: 'ผู้บันทึกหน่วยงาน', EXEC: 'ผู้บริหาร' };
 PAGES.settings = function (args) {
-  var tabs = (isAdmin() ? [['general', 'ตั้งค่าทั่วไป'], ['users', 'ผู้ใช้ & สิทธิ์']] : []).concat([['staff', 'บุคลากรประจำหน่วย'], ['mapping', 'Mapping ทีม'], ['codes', 'รหัสรายได้'], ['procs', 'หัตถการ'], ['lists', 'หน่วย / สิทธิ / Ward']]).concat(isAdmin() ? [['tools', 'ย้ายข้อมูล & บำรุงรักษา']] : []);
+  var tabs = (isAdmin() ? [['general', 'ตั้งค่าทั่วไป'], ['users', 'ผู้ใช้ & สิทธิ์']] : []).concat([['people', 'รายชื่อแพทย์ & เจ้าหน้าที่'], ['staff', 'บุคลากรประจำหน่วย'], ['mapping', 'Mapping ทีม'], ['codes', 'รหัสรายได้'], ['procs', 'หัตถการ'], ['lists', 'หน่วย / สิทธิ / Ward']]).concat(isAdmin() ? [['tools', 'ย้ายข้อมูล & บำรุงรักษา']] : []);
   var tab = (args && args[0]) || tabs[0][0];
   var pg = shell(isAdmin() ? 'ตั้งค่า / ทะเบียน' : 'ทะเบียน / บุคลากรประจำหน่วย', isAdmin() ? 'ทุกการแก้ไขถูกบันทึกในประวัติการใช้งาน' : 'ดูทะเบียนได้ · แก้บุคลากรประจำหน่วยได้ · ทะเบียนอื่นแก้โดยแอดมิน');
   pg.innerHTML = '<div class="tabs">' + tabs.map(function (t) { return '<button data-t="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div><div id="st-b">' + loadingHtml() + '</div>';
   $$('.tabs button').forEach(function (b) { b.onclick = function () { location.hash = '#/settings/' + b.dataset.t; }; });
-  ({ general: stGeneral, users: stUsers, staff: stStaff, mapping: stMapping, codes: stCodes, procs: stProcs, lists: stLists, tools: stTools }[tab] || stStaff)($('#st-b'));
+  ({ general: stGeneral, users: stUsers, people: stPeople, staff: stStaff, mapping: stMapping, codes: stCodes, procs: stProcs, lists: stLists, tools: stTools }[tab] || stStaff)($('#st-b'));
 };
 function getMastersFull() { return api('getMasters'); }
 function afterMasters(d) { if (d && d.lite) S.boot.masters = d.lite; S.cache = {}; }
@@ -115,13 +115,15 @@ function mappingForm(d, hs) {
 /* ---------- ทะเบียนทั่วไป */
 function masterTable(box, table, rows, cols, keyCol, opt) {
   opt = opt || {};
-  box.innerHTML = (isAdmin() ? '<div class="row mb12"><button class="btn primary" id="mt-add">' + ic('plus') + ' เพิ่ม</button></div>' : '') + '<div class="tbl compact"><table><thead><tr>' + cols.map(function (c) { return '<th class="l">' + c[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>' +
-    rows.map(function (r, i) { return '<tr' + (r.active === 'FALSE' ? ' style="opacity:.5"' : '') + '>' + cols.map(function (c) { return '<td class="l">' + (c[2] ? c[2](r) : esc(r[c[0]])) + '</td>'; }).join('') + '<td class="r">' + (isAdmin() ? '<button class="btn sm" data-i="' + i + '">' + ic('edit') + '</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  var can = isAdmin() || (isClinic() && (table === 'Wards' || table === 'Rights'));
+  box.innerHTML = (can ? '<div class="row mb12"><button class="btn primary sm" data-add>' + ic('plus') + ' เพิ่ม ' + esc(opt.title || '') + '</button></div>' : '') + '<div class="tbl"><table class="t"><thead><tr>' + cols.map(function (c) { return '<th>' + c[1] + '</th>'; }).join('') + '<th></th></tr></thead><tbody>' +
+    (rows.length ? rows.map(function (r, i) { return '<tr' + (r.active === 'FALSE' ? ' class="off"' : '') + '>' + cols.map(function (c, j) { return '<td' + (j && c[0] !== 'name' ? ' class="nowrap"' : '') + '>' + (c[2] ? c[2](r) : esc(r[c[0]])) + '</td>'; }).join('') + '<td class="r">' + (can ? '<button class="btn sm ghost" data-i="' + i + '" title="แก้ไข">' + ic('edit') + '</button>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="' + (cols.length + 1) + '" class="muted c">ยังไม่มีรายการ</td></tr>') + '</tbody></table></div>';
   var form = function (r) {
-    modal({ title: (r ? 'แก้ไข ' : 'เพิ่ม ') + esc(opt.title || table), body: cols.filter(function (c) { return !c[3]; }).map(function (c) { var k = c[0], v = r ? r[k] : (k === 'active' ? 'TRUE' : ''); return '<div class="field"><label class="f">' + c[1] + '</label>' + (k === 'active' ? '<label class="switch"><input type="checkbox" data-k="active"' + (v !== 'FALSE' ? ' checked' : '') + '> ใช้งาน</label>' : k === 'unitId' ? '<select class="inp" data-k="unitId">' + unitOptions(v) + '</select>' : '<input class="inp" data-k="' + k + '" value="' + esc(v) + '"' + (r && k === keyCol ? ' disabled' : '') + '>') + '</div>'; }).join(''),
-      buttons: [{ label: 'ยกเลิก' }, { label: 'บันทึก', cls: 'primary', onClick: function (close, el) { var row = {}; $$('[data-k]', el).forEach(function (x) { row[x.dataset.k] = x.type === 'checkbox' ? (x.checked ? 'TRUE' : 'FALSE') : x.value; }); if (r) row[keyCol] = r[keyCol]; return api('saveMaster', { table: table, row: row }).then(function () { toast('บันทึกแล้ว', 'ok'); refreshBoot(); S.cache = {}; route(); }); } }] });
+    modal({ title: (r ? 'แก้ไข ' : 'เพิ่ม ') + esc(opt.title || table), body: cols.filter(function (c) { return !c[3]; }).map(function (c) { var k = c[0], v = r ? r[k] : (k === 'active' ? 'TRUE' : ''); return '<div class="field"><label class="f">' + c[1] + '</label>' + (k === 'active' ? '<label class="switch"><input type="checkbox" data-k="active"' + (v !== 'FALSE' ? ' checked' : '') + '> ใช้งาน</label>' : k === 'unitId' ? '<select class="inp" data-k="unitId">' + unitOptions(v) + '</select>' : '<input class="inp" data-k="' + k + '" value="' + esc(v) + '"' + (r && k === keyCol ? ' disabled' : '') + (k === 'sort' ? ' inputmode="numeric" placeholder="ว่าง = ต่อท้าย"' : '') + '>') + '</div>'; }).join(''),
+      onOpen: function (el) { var f = $('input:not([disabled]):not([type=checkbox])', el); if (f) setTimeout(function () { f.focus(); }, 50); },
+      buttons: [{ label: 'ยกเลิก' }, { label: 'บันทึก', cls: 'primary', onClick: function (close, el) { var row = {}; $$('[data-k]', el).forEach(function (x) { row[x.dataset.k] = x.type === 'checkbox' ? (x.checked ? 'TRUE' : 'FALSE') : x.value.trim(); }); if (r) row[keyCol] = r[keyCol]; if (!String(row[keyCol] || '').trim()) { toast('กรุณากรอก ' + cols[0][1], 'warn'); return false; } return api('saveMaster', { table: table, row: row, edit: !!r }).then(function () { toast('บันทึกแล้ว', 'ok'); refreshBoot(); S.cache = {}; route(); }); } }] });
   };
-  if ($('#mt-add')) $('#mt-add').onclick = function () { form(null); };
+  var add = $('[data-add]', box); if (add) add.onclick = function () { form(null); };
   $$('[data-i]', box).forEach(function (b) { b.onclick = function () { form(rows[+b.dataset.i]); }; });
 }
 function stCodes(box) { getMastersFull().then(function (d) { afterMasters(d); masterTable(box, 'IncomeCodes', d.incomeCodes.slice().sort(function (a, b) { return cmpCode(a.hrCode, b.hrCode); }), [['hrCode', 'รหัส'], ['name', 'ชื่อรหัสรายได้'], ['rate', 'อัตรา (บาท)', function (r) { return baht(r.rate); }], ['per', 'ต่อ'], ['unitId', 'หน่วย', function (r) { return uchip(r.unitId); }], ['active', 'สถานะ', function (r) { return r.active === 'FALSE' ? 'ปิด' : 'ใช้งาน'; }]], 'hrCode', { title: 'รหัสรายได้' }); box.insertAdjacentHTML('afterbegin', '<div class="note warn mb12">' + ic('info') + '<div class="small">เปลี่ยนอัตรา มีผลกับเคสใหม่เท่านั้น — เคสที่บันทึกแล้วคงอัตรา ณ วันบันทึก</div></div>'); }).catch(function (e) { box.innerHTML = emptyHtml(e.message, 'alert'); }); }
@@ -129,7 +131,7 @@ function stProcs(box) { getMastersFull().then(function (d) { afterMasters(d); ma
 function stLists(box) {
   getMastersFull().then(function (d) {
     afterMasters(d);
-    box.innerHTML = '<h3 class="mb8">หน่วยงาน</h3><div id="ls-u"></div><div class="grid g2 mt16"><div><h3 class="mb8">สิทธิการรักษา</h3><div id="ls-r"></div></div><div><h3 class="mb8">Ward</h3><div id="ls-w"></div></div></div>';
+    box.innerHTML = '<div class="card"><h3>' + ic('building') + ' หน่วยงาน</h3><div id="ls-u"></div></div><div class="grid g2 mt16"><div class="card"><h3>' + ic('shield') + ' สิทธิการรักษา</h3><div id="ls-r"></div></div><div class="card"><h3>' + ic('layers') + ' Ward</h3><div id="ls-w"></div></div></div>';
     masterTable($('#ls-u'), 'Units', d.units, [['unitId', 'รหัส'], ['name', 'ชื่อ'], ['shortName', 'ชื่อย่อ'], ['filePrefix', 'คำนำหน้าไฟล์ HRMi'], ['pdfPrefix', 'คำนำหน้า PDF'], ['reportTitle', 'ชื่อบนหัวรายงาน'], ['sort', 'ลำดับ'], ['active', 'สถานะ', function (r) { return r.active === 'FALSE' ? 'ปิด' : 'ใช้งาน'; }]], 'unitId', { title: 'หน่วย' });
     masterTable($('#ls-r'), 'Rights', d.rights.slice().sort(function (a, b) { return +a.sort - +b.sort; }), [['name', 'สิทธิ'], ['sort', 'ลำดับ'], ['active', 'สถานะ', function (r) { return r.active === 'FALSE' ? 'ปิด' : 'ใช้งาน'; }]], 'name', { title: 'สิทธิ' });
     masterTable($('#ls-w'), 'Wards', d.wards.slice().sort(function (a, b) { return +a.sort - +b.sort; }), [['ward', 'Ward'], ['sort', 'ลำดับ'], ['active', 'สถานะ', function (r) { return r.active === 'FALSE' ? 'ปิด' : 'ใช้งาน'; }]], 'ward', { title: 'Ward' });
@@ -165,3 +167,71 @@ PAGES.audit = function () {
   };
   $('#au-q').oninput = debounce(load, 400); load();
 };
+
+/* ---------- รายชื่อแพทย์ & เจ้าหน้าที่ (ทะเบียนที่ใช้เลือกในหน้าบันทึก · 2 ธ.ค. 69) */
+var PF = { kind: '', unit: '', q: '' };
+function stPeople(box) {
+  box.innerHTML = loadingHtml('กำลังโหลดทะเบียนรายชื่อ…');
+  loadRegistry(true).then(function () {
+    box.innerHTML = '<div class="note info mb12">' + ic('info') + '<div class="small">รายชื่อนี้คือ "ตัวเลือก" ในหน้าบันทึกเคส — สร้างจากคนที่เคยเบิกจริง (รหัสพนักงานจากเคสทุกเดือน) ระบบเรียงคนที่เคยทำตำแหน่งนั้นขึ้นก่อน เพื่อกันเลือกผิดคน · ' +
+      'ใครยังไม่มีชื่อ กด "เพิ่มรายชื่อ" ด้วยรหัสพนักงาน · <b>สถานะ HRMi</b>: คนที่พ้นสภาพวันที่ X จะเลือกได้เฉพาะเคสที่ทำก่อนวันที่ X (คีย์ย้อนหลังได้) · ระบบตรวจสถานะกับ HRMi ทุกคืนอัตโนมัติ</div></div>' +
+      '<div class="filters"><button class="btn primary" id="pp-add">' + ic('plus') + ' เพิ่มรายชื่อ</button><button class="btn" id="pp-build" title="อ่านรหัสพนักงานจากเคสทุกเดือน (รวมคลัง) แล้วอัปเดตรายชื่อ/รหัสรายได้ที่เคยเบิก">' + ic('refresh') + ' อัปเดตจากประวัติการเบิก</button><button class="btn" id="pp-check">' + ic('shield') + ' ตรวจสถานะกับ HRMi</button></div>' +
+      '<div class="filters">' + seg('pp-k', [['', 'ทั้งหมด'], ['d', 'แพทย์'], ['s', 'เจ้าหน้าที่'], ['left', 'พ้นสภาพ'], ['off', 'ซ่อนไว้']], PF.kind) + '<select class="inp" id="pp-u" style="width:auto">' + unitOptions(PF.unit, true) + '</select><div class="search"><svg class="i" viewBox="0 0 24 24">' + ICONS.search + '</svg><input class="inp" id="pp-q" placeholder="ค้นชื่อ / รหัส" value="' + esc(PF.q) + '"></div></div><div id="pp-out"></div><pre class="small hide" id="pp-log"></pre>';
+    var draw = function () {
+      var toks = qTokens(PF.q), rows = REG.rows.filter(function (r) {
+        if (PF.kind === 'd' && !r.d) return false; if (PF.kind === 's' && !r.s) return false; if (PF.kind === 'off' ? r.a : !r.a) return false;
+        if (PF.kind === 'left' && !(r.hs === 'LEFT' || (r.st && r.st <= today()))) return false;
+        if (PF.unit && (',' + r.u + ',').indexOf(',' + PF.unit + ',') < 0) return false;
+        return nameHit(toks, r.n, r.e);
+      }).sort(function (a, b) { return b.d - a.d || b.k - a.k || stripTitle(a.n).localeCompare(stripTitle(b.n), 'th'); });
+      var cnt = { d: 0, s: 0 }; REG.rows.forEach(function (r) { if (r.a) { if (r.d) cnt.d++; if (r.s) cnt.s++; } });
+      $('#pp-out').innerHTML = '<div class="listbar"><span>แสดง <b>' + nf(rows.length) + '</b> คน</span><span class="muted">ในทะเบียน: แพทย์ ' + nf(cnt.d) + ' · เจ้าหน้าที่ ' + nf(cnt.s) + '</span></div>' +
+        '<div class="tbl"><table class="t clist plist"><thead><tr><th>ชื่อ–สกุล</th><th>ประเภท</th><th>หน่วย</th><th>ตำแหน่งที่เคยเบิก</th><th class="c">ครั้ง</th><th>สถานะ HRMi</th><th></th></tr></thead><tbody>' +
+        rows.slice(0, 400).map(function (r) {
+          var hs = r.st && r.st <= today() ? '<span class="chip flag">พ้นสภาพ ' + thDate(r.st) + '</span>' : r.hs === 'LEFT' ? '<span class="chip warnf">พ้นสภาพ (ไม่ทราบวันที่)</span>' : r.hs === 'NOTFOUND' ? '<span class="chip gray">ไม่พบใน HRMi</span>' : r.ck ? '<span class="chip CONFIRMED">ปฏิบัติงาน</span>' + (r.st ? '<div class="tiny muted">สิ้นสุด ' + thDate(r.st) + '</div>' : '') : '<span class="chip gray">ยังไม่ตรวจ</span>';
+          var codes = String(r.c || '').split(',').filter(String).slice(0, 3).map(function (x) { var p = x.split(':'); return '<span class="tiny nowrap">' + esc(p[0]) + ' <span class="muted">×' + esc(p[1]) + '</span></span>'; }).join('<br>');
+          return '<tr' + (r.a ? '' : ' class="off"') + '><td data-l="ชื่อ" class="cell2"><b>' + esc(r.n) + '</b><span class="tiny muted">' + esc(r.e) + (r.p ? ' · ' + esc(r.p) : '') + '</span></td><td data-l="ประเภท">' + (r.d ? '<span class="chip LIFETIME">แพทย์</span> ' : '') + (r.s ? '<span class="chip gray">เจ้าหน้าที่</span>' : '') + '</td>' +
+            '<td data-l="หน่วย">' + String(r.u || '').split(',').filter(String).map(uchip).join(' ') + '</td><td data-l="เคยเบิก">' + (codes || '<span class="muted tiny">—</span>') + '</td><td data-l="ครั้ง" class="c num">' + nf(r.k) + (r.l ? '<div class="tiny muted">' + thDate(r.l) + '</div>' : '') + '</td><td data-l="HRMi">' + hs + '</td>' +
+            '<td class="r"><button class="btn sm ghost" data-e="' + esc(r.e) + '" title="แก้ไข">' + ic('edit') + '</button></td></tr>';
+        }).join('') + '</tbody></table></div>' + (rows.length > 400 ? '<p class="tiny muted mt8">แสดง 400 คนแรก — ใช้ช่องค้นหาเพื่อกรอง</p>' : '');
+      $$('[data-e]', $('#pp-out')).forEach(function (b) { b.onclick = function () { regEdit(REG.by[b.dataset.e], function () { stPeople(box); }); }; });
+    };
+    onSeg('pp-k', function (v) { PF.kind = v; draw(); });
+    $('#pp-u').onchange = function () { PF.unit = this.value; draw(); };
+    $('#pp-q').oninput = debounce(function () { PF.q = $('#pp-q').value; draw(); }, 150);
+    $('#pp-add').onclick = function () { regAdd(function () { stPeople(box); }); };
+    var log = function (d) { var l = $('#pp-log'); l.classList.remove('hide'); l.textContent = JSON.stringify(d, null, 2); };
+    $('#pp-build').onclick = function () { var b = this; busy(b, true, 'กำลังอ่านประวัติ…'); api('buildRegistry').then(function (d) { busy(b, false); toast('อัปเดตทะเบียนแล้ว: ' + d.build.total + ' คน (ใหม่ ' + d.build.added + ')', 'ok'); loadRegistry(true).then(draw); log(d); }).catch(function (e) { busy(b, false); errToast(e); }); };
+    $('#pp-check').onclick = function () { var b = this; busy(b, true, 'กำลังตรวจกับ HRMi…'); api('checkRegistry').then(function (d) { busy(b, false); toast('ตรวจแล้ว ' + d.checked + ' คน · พ้นสภาพ ' + d.left + ' · ไม่พบ ' + d.notFound, 'ok'); loadRegistry(true).then(draw); log(d); }).catch(function (e) { busy(b, false); errToast(e); }); };
+    draw();
+  }).catch(function (e) { box.innerHTML = emptyHtml(e.message, 'alert'); });
+}
+function unitChecks(cur) { var c = String(cur || '').split(','); return '<div class="row">' + M().units.map(function (u) { return '<label class="chk" style="margin:0"><input type="checkbox" data-unit value="' + esc(u.unitId) + '"' + (c.indexOf(u.unitId) >= 0 ? ' checked' : '') + '> ' + esc(u.shortName) + '</label>'; }).join('') + '</div>'; }
+function regAdd(done) {
+  modal({ title: ic('plus') + ' เพิ่มรายชื่อในทะเบียน', body: '<div class="field"><label class="f">ประเภท</label>' + seg('ra-k', [['staff', 'เจ้าหน้าที่ (ทีม)'], ['doc', 'แพทย์']], 'staff') + '</div>' +
+    '<div class="field"><label class="f">รหัสพนักงาน 7 หลัก (หลายคนคั่นด้วยเว้นวรรค จุลภาค หรือขึ้นบรรทัดใหม่)</label><textarea class="inp" id="ra-c" placeholder="5532396&#10;5552351"></textarea><div class="help">ระบบดึงชื่อ ตำแหน่ง วันเริ่มงาน และวันพ้นสภาพจาก HRMi ให้เอง</div></div>' +
+    '<div class="field"><label class="f">หน่วยที่ปฏิบัติงาน</label>' + unitChecks('') + '</div><div id="ra-out"></div>',
+    onOpen: function (el) { var k = 'staff'; onSeg('ra-k', function (v) { k = v; }); el._k = function () { return k; }; setTimeout(function () { $('#ra-c', el).focus(); }, 50); },
+    buttons: [{ label: 'ปิด' }, { label: 'เพิ่ม', cls: 'primary', onClick: function (close, el) {
+      return api('addRegistry', { codes: $('#ra-c', el).value, kind: el._k(), units: $$('[data-unit]:checked', el).map(function (x) { return x.value; }) }).then(function (d) {
+        regApply(d.registry);
+        var h = (d.added.length ? '<div class="note ok mt8">' + ic('check') + '<div>เพิ่ม ' + d.added.length + ' คน: ' + esc(d.added.join(', ')) + '</div></div>' : '') + (d.updated.length ? '<div class="note info mt8">' + ic('info') + '<div>มีอยู่แล้ว (อัปเดต) ' + esc(d.updated.join(', ')) + '</div></div>' : '') +
+          (d.notFound.length ? '<div class="note err mt8">' + ic('alert') + '<div>ไม่พบใน HRMi: ' + esc(d.notFound.join(', ')) + '</div></div>' : '') + (d.left.length ? '<div class="note warn mt8">' + ic('alert') + '<div>พ้นสภาพแล้ว: ' + esc(d.left.join(', ')) + '</div></div>' : '') + (d.apiErr ? '<div class="note warn mt8">' + ic('info') + '<div class="small">ตรวจสถานะกับ HRMi ไม่สำเร็จ (' + esc(d.apiErr) + ') ระบบจะตรวจซ้ำคืนนี้</div></div>' : '');
+        $('#ra-out', el).innerHTML = h; $('#ra-c', el).value = d.notFound.join('\n');
+        if (done) done(); return false;
+      });
+    } }] });
+}
+function regEdit(r, done) {
+  if (!r) return;
+  modal({ title: ic('edit') + ' ' + esc(r.n), body: '<p class="small muted">' + esc(r.e) + (r.p ? ' · ' + esc(r.p) : '') + ' · ที่มา: ' + esc({ HISTORY: 'ประวัติการเบิก', MANUAL: 'เพิ่มเอง', AUTO: 'เพิ่มอัตโนมัติตอนบันทึกเคส' }[r.src] || r.src || '-') + '</p>' +
+    '<div class="field"><label class="switch"><input type="checkbox" id="re-a"' + (r.a ? ' checked' : '') + '> แสดงเป็นตัวเลือกในหน้าบันทึก</label></div>' +
+    '<div class="field"><label class="f">ประเภท</label><div class="row"><label class="chk" style="margin:0"><input type="checkbox" id="re-d"' + (r.d ? ' checked' : '') + '> แพทย์</label><label class="chk" style="margin:0"><input type="checkbox" id="re-s"' + (r.s ? ' checked' : '') + '> เจ้าหน้าที่ (ทีม)</label></div></div>' +
+    '<div class="field"><label class="f">หน่วย</label>' + unitChecks(r.u) + '</div>' +
+    '<div class="grid g2"><div class="field"><label class="f">วันเริ่มงาน (HRMi)</label><input class="inp" disabled value="' + esc(r.ds ? thDate(r.ds) : '—') + '"></div><div class="field"><label class="f">วันพ้นสภาพ</label><input class="inp" type="date" id="re-st" value="' + esc(r.st) + '"><div class="help">ปกติระบบดึงจาก HRMi · กรอกเองได้เมื่อ HRMi ไม่มีข้อมูล</div></div></div>' +
+    '<div class="field"><label class="f">หมายเหตุ</label><input class="inp" id="re-n" value="' + esc(String(r.nt || '').replace(/\s*\[กำหนดวันพ้นสภาพเอง[^\]]*\]/g, '')) + '"></div>',
+    buttons: [{ label: 'ยกเลิก' }, { label: 'บันทึก', cls: 'primary', onClick: function (close, el) {
+      return api('saveRegistry', { empCode: r.e, active: $('#re-a', el).checked, isDoc: $('#re-d', el).checked, isStaff: $('#re-s', el).checked, units: $$('[data-unit]:checked', el).map(function (x) { return x.value; }), dateStop: $('#re-st', el).value !== (r.st || '') ? $('#re-st', el).value : undefined, note: $('#re-n', el).value })
+        .then(function (d) { regApply(d); toast('บันทึกแล้ว', 'ok'); if (done) done(); });
+    } }] });
+}

@@ -16,6 +16,7 @@ PAGES.reports = function (args) {
       var codes = {}; (d.duty || []).forEach(function (g) { g.sections.forEach(function (s) { codes[s.hrCode] = s.hrName; }); });
       if (RF.kind === 'duty' && !RF.hrCode) $('#rp-code').innerHTML = '<option value="">ทุกรหัสรายได้</option>' + Object.keys(codes).sort(cmpCode).map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + ' · ' + esc(codes[c]) + '</option>'; }).join('');
       $('#rp-code').style.display = RF.kind === 'duty' ? '' : 'none';
+      RF.last = d;
       $('#rp-out').innerHTML = (d.official ? '' : '<div class="note warn mb12 noprint">' + ic('info') + '<div>รอบนี้ยังไม่ยืนยัน (' + esc(d.round.statusTh) + ') — รายงานเป็น <b>ใบตรวจร่าง</b> มีลายน้ำ "ร่าง"</div></div>') + (RF.kind === 'duty' ? dutyHtml(d) : doctorHtml(d));
     }).catch(function (e) { $('#rp-out').innerHTML = emptyHtml(e.message, 'alert'); });
   };
@@ -25,7 +26,11 @@ PAGES.reports = function (args) {
   $('#rp-code').onchange = function () { RF.hrCode = this.value; load(); };
   $('#rp-late').onchange = function () { RF.late = this.value; load(); };
   var mm = $('#rp-money'); if (mm) mm.onchange = function () { RF.showMoney = this.checked; load(); };
-  $('#rp-print').onclick = function () { window.print(); };
+  $('#rp-print').onclick = function () {
+    var t = printedLine('W'); $$('.rpt-foot').forEach(function (f) { f.textContent = t; });
+    api('logExport', { payRound: RF.pr, kind: 'print:' + RF.kind, official: !!(RF.last && RF.last.official), detail: { ref: LAST_PRINT.ref, unitId: RF.unitId, hrCode: RF.hrCode, late: RF.late } }).catch(function () { });
+    setTimeout(function () { window.print(); }, 60);
+  };
   load();
 };
 function signHtml(d) { return '<div class="signs' + (d.signers.length === 1 ? ' one' : '') + '">' + d.signers.map(function (s) { return '<div>ลงชื่อ ......................................................<br>( ' + esc(s.name) + ' )<br>' + esc(s.title) + '<br>วันที่ ........../........../..........</div>'; }).join('') + '</div>'; }
@@ -38,7 +43,7 @@ function dutyHtml(d) {
         '<div style="overflow:auto"><table class="rpt"><thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2">รหัสพนักงาน</th><th rowspan="2" class="l">รายชื่อเจ้าหน้าที่</th><th rowspan="2" class="l">ตำแหน่ง</th>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '">' + x.d + '</th>'; }).join('') + '<th rowspan="2">รวมเวร</th>' + (showM ? '<th rowspan="2">ค่าตอบแทน (บาท)</th>' : '') + '</tr><tr>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '" style="font-weight:400">' + x.dow + '</th>'; }).join('') + '</tr></thead><tbody>' +
         s.staff.map(function (st, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(st.empCode || '-') + '</td><td class="l">' + esc(st.name) + '</td><td class="l">' + esc(st.position || '') + '</td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (st.days[x.d] || '') + '</td>'; }).join('') + '<td><b>' + st.count + '</b></td>' + (showM ? '<td class="r">' + baht(st.comp) + '</td>' : '') + '</tr>'; }).join('') +
         '<tr class="tot"><td></td><td></td><td class="l">รวมประจำวัน</td><td></td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (s.daily[x.d] || '') + '</td>'; }).join('') + '<td>' + s.count + '</td>' + (showM ? '<td class="r">' + baht(s.comp) + '</td>' : '') + '</tr></tbody></table></div>' +
-        '<p class="small mt12">' + esc(d.certify) + '</p>' + signHtml(d) + '</div>';
+        '<p class="small mt12">' + esc(d.certify) + '</p>' + signHtml(d) + '<div class="rpt-foot">' + esc(printedLine('W')) + '</div></div>';
     }).join('');
   }).join('');
 }
@@ -49,7 +54,7 @@ function doctorHtml(d) {
       return '<div class="card rpt-sec' + (d.official ? '' : ' wm') + '"><div class="rpt-h"><b>สรุปจำนวนหัตถการรายแพทย์ ' + esc(u.unitTitle) + '</b><br>' + esc(g.monthLabel) + '</div><div style="overflow:auto"><table class="rpt"><thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2" class="l">ชื่อแพทย์</th><th rowspan="2" class="l">สังกัด</th>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '">' + x.d + '</th>'; }).join('') + '<th rowspan="2">รวม</th></tr><tr>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '" style="font-weight:400">' + x.dow + '</th>'; }).join('') + '</tr></thead><tbody>' +
         u.doctors.map(function (o, i) { return '<tr><td>' + (i + 1) + '</td><td class="l">' + esc(o.name) + '</td><td class="l">' + esc(o.division || '') + '</td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (o.days[x.d] || '') + '</td>'; }).join('') + '<td><b>' + o.total + '</b></td></tr>'; }).join('') +
         '<tr class="tot"><td></td><td class="l">รวมประจำวัน</td><td></td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (u.daily[x.d] || '') + '</td>'; }).join('') + '<td>' + u.total + '</td></tr></tbody></table></div>' +
-        '<table class="rpt mt12" style="width:auto;min-width:420px"><thead><tr><th class="l">หัตถการ (รหัส)</th><th>จำนวน</th></tr></thead><tbody>' + u.hsList.map(function (h) { return '<tr><td class="l">' + esc(h.name) + ' (' + esc(h.hsCode) + ')</td><td>' + h.n + '</td></tr>'; }).join('') + '</tbody></table></div>';
+        '<table class="rpt mt12" style="width:auto;min-width:min(420px,100%)"><thead><tr><th class="l">หัตถการ (รหัส)</th><th>จำนวน</th></tr></thead><tbody>' + u.hsList.map(function (h) { return '<tr><td class="l">' + esc(h.name) + ' (' + esc(h.hsCode) + ')</td><td>' + h.n + '</td></tr>'; }).join('') + '</tbody></table><div class="rpt-foot">' + esc(printedLine('W')) + '</div></div>';
     }).join('');
   }).join('');
 }
