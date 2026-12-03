@@ -29,9 +29,9 @@ PAGES.reports = function (args) {
   $('#rp-late').onchange = function () { RF.late = this.value; load(); };
   var mm = $('#rp-money'); if (mm) mm.onchange = function () { RF.showMoney = this.checked; load(); };
   var pb = $('#rp-print'); if (pb) pb.onclick = function () { if (!RF.last) return; runDocs(docJobs(RF.kind === 'doctor' ? 'docpdf' : (money() && RF.showMoney ? 'moneypdf' : 'viewpdf')), 'open'); };
-  load();
+  load(); if (isRecorder() && window.prefetchDocLibs) prefetchDocLibs();
 };
-/** แถบปุ่มเอกสารทางการ (สร้างที่เซิร์ฟเวอร์ · รูปแบบเดียวกับแฟ้ม Payroll) */
+/** แถบปุ่มเอกสารทางการ (สร้างบนเครื่องผู้ใช้ · รูปแบบเดียวกับแฟ้ม Payroll) */
 function drawDocBar(d) {
   var box = $('#rp-docs'); if (!box) return;
   var groups = RF.kind === 'doctor' ? (d.doctor || []) : (d.duty || []);
@@ -39,7 +39,7 @@ function drawDocBar(d) {
   box.style.display = '';
   var nCodes = 0, units = {}; (d.duty || []).forEach(function (g) { g.sections.forEach(function (s) { nCodes++; units[s.unitId] = 1; }); });
   var b = function (id, icon, t, sub, cls) { return '<button class="docbtn ' + (cls || '') + '" data-doc="' + id + '">' + ic(icon) + '<span><b>' + t + '</b><small>' + sub + '</small></span></button>'; };
-  box.innerHTML = '<div class="docbar-h"><h3>' + ic('download') + ' เอกสารพร้อมพิมพ์</h3><span class="tiny muted">A4 แนวนอน · 1 รหัสรายได้ = 1 หน้า · Tahoma · รูปแบบเดียวกับแฟ้ม Payroll' + (d.official ? '' : ' · <b style="color:var(--soon)">ฉบับร่าง</b>') + '</span></div><div class="docbtns">' +
+  box.innerHTML = '<div class="docbar-h"><h3>' + ic('download') + ' เอกสารพร้อมพิมพ์</h3><span class="tiny muted">A4 แนวนอน · 1 รหัสรายได้ = 1 หน้า · รูปแบบเดียวกับแฟ้ม Payroll · สร้างบนเครื่องนี้ (เร็ว)' + (d.official ? '' : ' · <b style="color:var(--soon)">ฉบับร่าง</b>') + '</span></div><div class="docbtns">' +
     (RF.kind === 'doctor' ? b('docpdf', 'file', 'PDF สรุปแพทย์', '1 หน่วย = 1 หน้า', 'pdf') + b('docxlsx', 'download', 'Excel สรุปแพทย์', 'แก้ไข/พิมพ์ต่อได้', 'xls') :
       b('unitpdf', 'file', 'PDF ตารางเวรรายหน่วย', (RF.unitId ? unitOf(RF.unitId).shortName : Object.keys(units).length + ' หน่วย') + ' · ไม่แสดงเงิน · เสนอลงนาม', 'pdf') +
       (money() ? b('moneypdf', 'file', 'PDF แสดงค่าตอบแทน', 'ทุกหน่วยรวมไฟล์เดียว · ' + nCodes + ' หน้า', 'pdf') : '') +
@@ -69,17 +69,16 @@ function docJobs(type) {
 function runDocs(jobs, mode) {
   if (!jobs.length) return toast('ไม่มีข้อมูลสำหรับสร้างเอกสาร', 'warn');
   var win = mode === 'open' ? window.open('', '_blank') : null;
-  if (win) try { win.document.write('<p style="font-family:Tahoma,sans-serif;padding:24px">กำลังสร้าง PDF สำหรับพิมพ์… (ประมาณ 10–30 วินาที)</p>'); } catch (e) { }
+  if (win) try { win.document.write('<p style="font-family:Tahoma,sans-serif;padding:24px">กำลังสร้าง PDF สำหรับพิมพ์… (ไม่กี่วินาที)</p>'); } catch (e) { }
   var files = [], done = 0, ui = modal({ title: ic(mode === 'open' ? 'print' : 'download') + ' กำลังสร้างเอกสาร', sticky: true, body: '<div class="prog"><i id="dj-bar"></i></div><div class="small mt8" id="dj-msg">เริ่ม…</div><ul class="small mt12" id="dj-log" style="max-height:220px;overflow:auto;padding-left:18px"></ul>' });
   var log = function (t, bad) { var li = document.createElement('li'); li.innerHTML = (bad ? '<span style="color:var(--exp)">✗</span> ' : '<span style="color:var(--ok)">✓</span> ') + esc(t); $('#dj-log', ui.el).appendChild(li); };
   var chain = Promise.resolve();
   jobs.forEach(function (j) {
     chain = chain.then(function () {
       $('#dj-msg', ui.el).textContent = 'กำลังสร้าง: ' + j.t + ' (' + (done + 1) + '/' + jobs.length + ')';
-      return api('reportFile', { payRound: RF.pr, part: j.part, format: j.format, group: j.group, hrCode: j.hrCode || '', unitId: j.unitId || '' }).then(function (f) {
-        var blob = b64ToBlob(f.b64, f.mime);
-        var fin = j.format === 'xlsx' ? xlsxPrintSetup(blob) : Promise.resolve(blob);
-        return fin.then(function (bb) { files.push({ name: f.fileName, blob: bb, pdf: j.format === 'pdf' }); done++; $('#dj-bar', ui.el).style.width = Math.round(done / jobs.length * 100) + '%'; log(f.fileName + (f.pages ? ' · ' + f.pages + ' หน้า' : '')); });
+      // รุ่น 2569-12-02.3: สร้างบนเครื่องผู้ใช้ (ไม่ต้องรอเซิร์ฟเวอร์)
+      return buildDoc(RF.last, RF.pr, j).then(function (f) {
+        files.push({ name: f.fileName, blob: f.blob, pdf: j.format === 'pdf' }); done++; $('#dj-bar', ui.el).style.width = Math.round(done / jobs.length * 100) + '%'; log(f.fileName + (f.pages ? ' · ' + f.pages + ' หน้า' : ''));
       }, function (e) { done++; log(j.t + ': ' + e.message, true); });
     });
   });
@@ -119,7 +118,7 @@ function xlsxPrintSetup(blob) {
     })).then(function () { return z.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }); });
   }).catch(function () { return blob; });
 }
-function signHtml(d) { return '<div class="signs' + (d.signers.length === 1 ? ' one' : '') + '">' + d.signers.map(function (s) { return '<div>ลงชื่อ ......................................................<br>( ' + esc(s.name) + ' )<br>' + esc(s.title) + '<br>วันที่ ........../........../..........</div>'; }).join('') + '</div>'; }
+function signHtml(d, certify) { return '<div class="signs' + (d.signers.length === 1 ? ' one' : '') + '">' + d.signers.map(function (s, i) { return '<div>' + (i === d.signers.length - 1 && certify ? '<div class="cert">' + esc(certify) + '</div>' : '<div class="cert">&nbsp;</div>') + 'ลงชื่อ ......................................................<br>( ' + esc(s.name) + ' )<br>' + esc(s.title) + '</div>'; }).join('') + '</div>'; }
 function dutyHtml(d) {
   if (!d.duty || !d.duty.length) return emptyHtml('ไม่มีข้อมูลในรอบนี้', 'report');
   var showM = money() && RF.showMoney;
@@ -129,7 +128,7 @@ function dutyHtml(d) {
         '<div style="overflow:auto"><table class="rpt"><thead><tr><th rowspan="2">ลำดับ</th><th rowspan="2">รหัสพนักงาน</th><th rowspan="2" class="l">รายชื่อเจ้าหน้าที่</th><th rowspan="2" class="l">ตำแหน่ง</th>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '">' + x.d + '</th>'; }).join('') + '<th rowspan="2">รวมเวร</th>' + (showM ? '<th rowspan="2">ค่าตอบแทน (บาท)</th>' : '') + '</tr><tr>' + g.days.map(function (x) { return '<th class="' + (x.we ? 'we' : '') + '" style="font-weight:400">' + x.dow + '</th>'; }).join('') + '</tr></thead><tbody>' +
         s.staff.map(function (st, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(st.empCode || '-') + '</td><td class="l">' + esc(st.name) + '</td><td class="l">' + esc(st.position || '') + '</td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (st.days[x.d] || '') + '</td>'; }).join('') + '<td class="cnt">' + st.count + '</td>' + (showM ? '<td class="r">' + baht(st.comp) + '</td>' : '') + '</tr>'; }).join('') +
         '<tr class="tot"><td></td><td></td><td class="l">รวมประจำวัน</td><td></td>' + g.days.map(function (x) { return '<td class="' + (x.we ? 'we' : '') + '">' + (s.daily[x.d] || '') + '</td>'; }).join('') + '<td>' + s.count + '</td>' + (showM ? '<td class="r">' + baht(s.comp) + '</td>' : '') + '</tr></tbody></table></div>' +
-        '<p class="small mt12">' + esc(d.certify) + '</p>' + signHtml(d) + '<div class="rpt-foot">' + esc(printedLine('W')) + '</div></div>';
+        signHtml(d, d.certify) + '<div class="rpt-foot">' + esc(printedLine('W')) + '</div></div>';
     }).join('');
   }).join('');
 }

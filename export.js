@@ -51,7 +51,7 @@ function exportRoundZip(pr, opt) {
     steps.forEach(function (s) {
       chain = chain.then(function () {
         prog('กำลังสร้าง: ' + s.t + (s.g.late ? ' (ตกเบิก ' + thYm(s.g.workMonth) + ')' : ''));
-        return api('reportFile', { payRound: pr, part: s.part, format: s.format, group: s.g.key }).then(function (f) { var bl = b64ToBlob(f.b64, f.mime); return (s.format === 'xlsx' && window.xlsxPrintSetup ? xlsxPrintSetup(bl) : Promise.resolve(bl)).then(function (bb) { zip.file(s.base + f.fileName, bb); done++; log(f.fileName); }); }, function (e) { done++; log(s.t + ': ' + e.message, true); });
+        return buildDoc(rd, pr, { part: s.part, format: s.format, group: s.g.key }).then(function (f) { zip.file(s.base + f.fileName, f.blob); done++; log(f.fileName); }, function (e) { done++; log(s.t + ': ' + e.message, true); });   // สร้างบนเครื่อง (2569-12-02.3)
       });
     });
     return chain.then(function () { prog('กำลังบีบอัด…'); return zip.generateAsync({ type: 'blob' }); }).then(function (blob) {

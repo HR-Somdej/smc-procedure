@@ -1,7 +1,7 @@
 /* SMC-Procedure — app.js : แกนกลาง (เรียก API · ตัวช่วย · หน้าต่าง · เข้าสู่ระบบ · เมนู · เส้นทาง) */
 'use strict';
-var SP_BUILD = '2569-12-02.2';
-var SP_API_BUILD = '2569-12-02.2';
+var SP_BUILD = '2569-12-02.3';
+var SP_API_BUILD = '2569-12-02.3';
 var S = { token: null, boot: null, me: null, route: '', brand: null, cache: {} };
 var RST_TH = { OPEN: 'เปิดบันทึก', SUBMITTED: 'ส่งตรวจแล้ว', CONFIRMED: 'ยืนยันแล้ว', SENT: 'ส่ง HR แล้ว', LOCKED: 'ล็อกผลแล้ว' };
 var RST_ORDER = ['OPEN', 'SUBMITTED', 'CONFIRMED', 'SENT', 'LOCKED'];
@@ -57,6 +57,10 @@ function avatar(name, size) {
 
 /* =================================================================== ไอคอน */
 var ICONS = {
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  filter: '<path d="M4 5h16l-6 7.5V19l-4 2v-8.5z"/>',
+  star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>',
+  compare: '<path d="M7 4v16M17 4v16M3 8l4-4 4 4M13 16l4 4 4-4"/>',
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
   chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
   badge: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8M15 9h3M15 13h3"/>',
@@ -112,7 +116,8 @@ function ic(name, cls) { return '<svg class="i ' + (cls || '') + '" viewBox="0 0
 var NET = { active: 0, queue: [], MAX: 4 };
 function netSlot() { return new Promise(function (res) { if (NET.active < NET.MAX) { NET.active++; res(); } else NET.queue.push(res); }); }
 function netDone() { var n = NET.queue.shift(); if (n) n(); else NET.active = Math.max(0, NET.active - 1); }
-function isRead(a) { return /^(get|list|bootstrap|branding|ping|my|search|patInfo|report|case)/.test(a) && a !== 'reportFile'; }
+function isRead(a) { return /^(get|list|bootstrap|branding|ping|my|search|patInfo|report|case|facts)/.test(a) && a !== 'reportFile'; }
+var WRITE_FACTS = { saveCase: 1, deleteCase: 1, roundAction: 1, runMigrate: 1, rebuildFacts: 1, runArchive: 1, saveMaster: 1 };
 function fetchOnce(action, payload) {
   if (window.SP_MOCK) return window.SP_MOCK(action, S.token, payload || {});
   if (!window.API_URL || /ใส่ลิงก์/.test(window.API_URL)) return Promise.reject(new Error('ยังไม่ได้ตั้งค่า API_URL ในไฟล์ config.js'));
@@ -130,6 +135,7 @@ function api(action, payload) {
   };
   return attempt().then(function (res) {
     if (!res.ok) { if (res.error === 'SESSION_EXPIRED') { logout(true); throw new Error('หมดเวลาการเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่'); } throw new Error(res.error || 'เกิดข้อผิดพลาด'); }
+    if (WRITE_FACTS[action] && window.factsDirty) factsDirty();
     return res.data;
   });
 }
@@ -337,7 +343,8 @@ function route() {
   var allowed = navItems().filter(function (x) { return x.r; }).map(function (x) { return x.r; });
   if (allowed.indexOf(name) < 0) name = homeRoute();
   S.route = name;
-  window.scrollTo(0, 0); openMobileNav(false);
+  window.scrollTo(0, 0); openMobileNav(false); if (window.closePop) closePop();
+  var pgEl = $('#page'); if (pgEl) { pgEl.style.animation = 'none'; void pgEl.offsetHeight; pgEl.style.animation = ''; }
   $$('.modal-bg').forEach(function (m) { m.remove(); }); document.body.classList.remove('noscroll');
   try { (PAGES[name] || PAGES[homeRoute()])(parts.slice(1).map(decodeURIComponent)); } catch (e) { console.error(e); errToast(e); }
 }

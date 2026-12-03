@@ -37,7 +37,7 @@ function drawRound(r) {
     (r.history.length ? '<div class="card mt16"><h3>' + ic('history') + ' ประวัติรอบ</h3>' + r.history.map(function (h) { return '<div class="sumrow small"><span>' + thDate(h.ts, true) + ' · ' + esc(h.actorName || h.actor) + '</span><span><b>' + esc(h.action.replace('ROUND_', '')) + '</b>' + (h.reason ? ' · ' + esc(h.reason) : '') + '</span></div>'; }).join('') + '</div>' : '');
   $$('[data-act]', box).forEach(function (b) { b.onclick = function () { roundAct(r, b.dataset.act, b); }; });
   $$('tr[data-id]', box).forEach(function (tr) { tr.onclick = function () { openCase(tr.dataset.id); }; });
-  var z = $('#rd-zip'); if (z) z.onclick = function () { exportRoundZip(r.payRound); };
+  var z = $('#rd-zip'); if (z) { z.onclick = function () { exportRoundZip(r.payRound); }; if (window.prefetchDocLibs) prefetchDocLibs(); }
   var h = $('#rd-hrmi'); if (h) h.onclick = function () { exportHrmiOnly(r.payRound); };
 }
 function roundAct(r, act, btn) {

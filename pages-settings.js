@@ -147,12 +147,14 @@ function stTools(box) {
     '<div class="card"><h3>' + ic('settings') + ' บำรุงรักษา</h3>' +
     '<div class="sumrow"><div><b>ซิงก์บุคลากรจาก HR Connect</b><div class="tiny muted">อัตโนมัติทุกคืน 01:00 · แพทย์ = ตำแหน่งขึ้นต้น "แพทย์"</div></div><button class="btn sm" id="tl-sync">ซิงก์</button></div>' +
     '<div class="sumrow"><div><b>ย้ายรอบเก่าเข้าคลังรายปีงบ</b><div class="tiny muted">อัตโนมัติทุกคืน 02:00 · ทำให้ระบบเร็วเสมอ</div></div><button class="btn sm" id="tl-arc">ย้ายตอนนี้</button></div>' +
+    '<div class="sumrow"><div><b>สร้างข้อมูลสรุปสำหรับตัวกรองใหม่</b><div class="tiny muted">ใช้กับแดชบอร์ด/รายการเคส · setupSystem ทำให้แล้วครั้งแรก · กดเมื่อตัวเลขดูไม่ตรง</div></div><button class="btn sm" id="tl-facts">สร้างใหม่</button></div>' +
     '<div class="sumrow"><div><b>ทดสอบการเชื่อมต่อ</b><div class="tiny muted">SmartAPI token · pat-info · HR Connect Roster</div></div><input class="inp" id="tl-hn" style="width:120px" placeholder="HN ทดสอบ"><button class="btn sm" id="tl-api">ทดสอบ</button></div>' +
     '<pre class="small" id="tl-out2" style="white-space:pre-wrap;background:var(--surface-2);padding:10px;border-radius:10px"></pre></div></div>';
   var show = function (id, d) { $(id).textContent = JSON.stringify(d, null, 2); };
   $$('[data-m]', box).forEach(function (b) { b.onclick = function () { busy(b, true); $('#tl-out').textContent = 'กำลังทำงาน… (อาจใช้เวลา 1–3 นาที)'; api('runMigrate', { step: b.dataset.m, ym: $('#tl-ym').value }).then(function (d) { busy(b, false); show('#tl-out', d); S.cache = {}; refreshBoot(); toast('เสร็จ: ' + b.dataset.m, 'ok'); }).catch(function (e) { busy(b, false); $('#tl-out').textContent = e.message; }); }; });
   $('#tl-sync').onclick = function () { var b = this; busy(b, true); api('syncPeople').then(function (d) { busy(b, false); show('#tl-out2', d); }).catch(function (e) { busy(b, false); errToast(e); }); };
   $('#tl-arc').onclick = function () { var b = this; confirmBox('ย้ายเข้าคลัง', 'ย้ายรอบที่ล็อกแล้วและเก่ากว่ากำหนด ไปไฟล์คลังรายปีงบ?', 'ย้าย').then(function (y) { if (!y) return; busy(b, true); api('runArchive').then(function (d) { busy(b, false); show('#tl-out2', d); }).catch(function (e) { busy(b, false); errToast(e); }); }); };
+  $('#tl-facts').onclick = function () { var b = this; busy(b, true); api('rebuildFacts').then(function (d) { busy(b, false); show('#tl-out2', d); toast('สร้างข้อมูลสรุปใหม่ ' + nf(d.rows) + ' เคส', 'ok'); }).catch(function (e) { busy(b, false); errToast(e); }); };
   $('#tl-api').onclick = function () { var b = this; busy(b, true); api('testApi', { hn: $('#tl-hn').value.trim() }).then(function (d) { busy(b, false); show('#tl-out2', d); }).catch(function (e) { busy(b, false); errToast(e); }); };
 }
 

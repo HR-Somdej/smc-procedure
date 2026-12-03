@@ -302,65 +302,97 @@ function showLastSaved(c, d) {
 }
 
 /* =================================================================== รายการเคส */
-var CF = null, CASE_IDS = [];
-PAGES.cases = function (args) {
-  CF = CF || { ym: thisYm(), by: 'pay', unitId: '', hsCode: '', q: '', late: false, flagged: false };
-  if (args && /^\d{4}-\d{2}$/.test(args[0])) CF.ym = args[0];
-  var pg = shell('รายการเคส', 'ค้นหา ตรวจสอบ แก้ไข · กดที่แถวเพื่อดูรายละเอียด', isRecorder() ? '<a class="btn primary" href="#/record">' + ic('plus') + '<span class="hide-sm"> บันทึกเคสใหม่</span></a>' : '');
-  pg.innerHTML = '<div class="filters card-f"><div class="frow"><select class="inp" id="c-ym" aria-label="เดือน">' + monthOptions(30, 0, CF.ym) + '</select>' + seg('c-by', [['pay', 'ตามรอบจ่าย'], ['work', 'ตามวันทำหัตถการ']], CF.by) +
-    '<select class="inp" id="c-unit" aria-label="หน่วย">' + unitOptions(CF.unitId, true) + '</select>' +
-    '<select class="inp" id="c-hs" aria-label="หัตถการ"><option value="">ทุกหัตถการ</option>' + M().procs.filter(function (p) { return !CF.unitId || p.unitId === CF.unitId; }).map(function (p) { return '<option value="' + esc(p.hsCode) + '"' + (p.hsCode === CF.hsCode ? ' selected' : '') + '>' + esc(p.hsCode) + ' · ' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
-    '<div class="frow"><div class="search"><svg class="i" viewBox="0 0 24 24">' + ICONS.search + '</svg><input class="inp" id="c-q" placeholder="ค้น HN / AN / ชื่อผู้ป่วย / เลขเคส" value="' + esc(CF.q) + '"></div>' +
-    '<label class="switch small"><input type="checkbox" id="c-late"' + (CF.late ? ' checked' : '') + '> ตกเบิก</label><label class="switch small"><input type="checkbox" id="c-flag"' + (CF.flagged ? ' checked' : '') + '> มีข้อสังเกต</label>' +
-    '<button class="btn sm" id="c-xls">' + ic('download') + ' Excel</button></div></div><div id="c-list">' + loadingHtml() + '</div>';
-  var load = function () {
-    var key = 'cases:' + JSON.stringify(CF);
-    cached(key, function () { return api('listCases', { ym: CF.ym, by: CF.by === 'work' ? 'work' : 'pay', unitId: CF.unitId, hsCode: CF.hsCode, q: CF.q, late: CF.late, flagged: CF.flagged, limit: 3000 }); }, drawCases).catch(function (e) { $('#c-list').innerHTML = emptyHtml(e.message, 'alert'); });
+var CASE_IDS = [], CL = { sort: 'date', dir: -1, shown: 0, rows: [] };
+/* =================================================================== รายการเคส (รุ่น 2569-12-02.3 · กรองช่วงเวลา/มิติอิสระ · คำนวณบนเครื่อง) */
+PAGES.cases = function () {
+  var st = getFST();
+  var pg = shell('รายการเคส', 'กรองได้ตามช่วงวันที่ เดือน ไตรมาส ปีงบ และตัวกรองอื่น · กดที่แถวเพื่อดูรายละเอียด', isRecorder() ? '<a class="btn primary" href="#/record">' + ic('plus') + '<span class="hide-sm"> บันทึกเคสใหม่</span></a>' : '');
+  pg.innerHTML = '<div id="c-fb"></div><div id="c-list">' + listSkeleton() + '</div>';
+  var draw = function () {
+    if (!$('#c-list')) return;
+    filterBar($('#c-fb'), st, { search: true, onChange: draw, onSearch: function () { drawCases(st); }, rowsForCounts: function () { return rowsInPeriod(st.P, periodRange(st.P)); },
+      extra: '<button class="btn sm" id="c-xls" title="ส่งออกเฉพาะเคสตามตัวกรอง">' + ic('download') + '<span class="hide-sm"> Excel</span></button>' });
+    $('#c-xls').onclick = function () { exportCasesXlsx(this); };
+    drawCases(st);
   };
-  $('#c-ym').onchange = function () { CF.ym = this.value; load(); };
-  onSeg('c-by', function (v) { CF.by = v; load(); });
-  $('#c-unit').onchange = function () { CF.unitId = this.value; CF.hsCode = ''; PAGES.cases(); };
-  $('#c-hs').onchange = function () { CF.hsCode = this.value; load(); };
-  $('#c-q').oninput = debounce(function () { CF.q = $('#c-q').value.trim(); load(); }, 400);
-  $('#c-late').onchange = function () { CF.late = this.checked; load(); };
-  $('#c-flag').onchange = function () { CF.flagged = this.checked; load(); };
-  $('#c-xls').onclick = function () { exportCasesXlsx(S.cache['cases:' + JSON.stringify(CF)]); };
-  load();
+  loadFacts(draw).catch(function (e) { $('#c-list').innerHTML = emptyHtml(e.message, 'alert'); });
 };
+function listSkeleton() { return '<div class="card">' + [1, 2, 3, 4, 5, 6].map(function () { return '<div class="sk-row"><i class="sk"></i><i class="sk"></i><i class="sk w2"></i><i class="sk w2"></i><i class="sk"></i></div>'; }).join('') + '</div>'; }
+function caseSortKey(x, k) {
+  switch (k) {
+    case 'unit': return unitOf(x.unitId).sort + '|' + x.caseDate;
+    case 'hn': return x.hn; case 'hs': return x.hsCode; case 'doc': return docName(x.doctor1); case 'team': return x.teamN; case 'comp': return x.comp;
+    default: return x.caseDate + '|' + x.caseId;
+  }
+}
+function drawCases(st) {
+  var box = $('#c-list'); if (!box || !FACTS.rows) return;
+  var r = periodRange(st.P), rows = applyF(rowsInPeriod(st.P, r), st.F), k = CL.sort, dir = CL.dir;
+  rows.sort(function (a, b) { var x = caseSortKey(a, k), y = caseSortKey(b, k); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  CL.rows = rows; CASE_IDS = rows.map(function (x) { return x.caseId; });
+  if (!rows.length) { box.innerHTML = '<div class="card empty-big rise">' + ic('case') + '<h3>ไม่พบเคสตามเงื่อนไข</h3><div class="muted">' + esc(r.label) + (activeCount(st.F) || st.F.q ? ' · มีตัวกรองอยู่ ' + (activeCount(st.F) + (st.F.q ? 1 : 0)) + ' รายการ' : '') + '</div></div>'; return; }
+  var sm = dSum(rows), rs = {}; rows.forEach(function (x) { rs[x.payRound] = roundSt(x.payRound); });
+  var rk = Object.keys(rs).sort().reverse(), th = function (key, label, cls) { return '<th class="srt ' + (cls || '') + (k === key ? ' on' : '') + '" data-s="' + key + '">' + label + (k === key ? (dir < 0 ? ' ↓' : ' ↑') : '') + '</th>'; };
+  box.innerHTML = '<div class="listbar rise"><span class="lb-n"><b class="num" data-n="' + sm.cases + '">' + nf(sm.cases) + '</b> เคส · <b class="num">' + nf(sm.patients) + '</b> ราย</span>' +
+    (sm.issue ? '<button class="chip flag" id="c-issue">' + ic('alert') + nf(sm.issue) + ' มีข้อสังเกต</button>' : '') +
+    (rk.length <= 4 ? rk.map(function (p) { return '<span class="muted small">รอบ ' + shortYm(p) + ' ' + stChip(rs[p]) + '</span>'; }).join('') : '<span class="muted small">' + rk.length + ' รอบจ่าย</span>') +
+    (money() ? '<span class="grow r">ค่าตอบแทนรวม <b class="num">' + baht(sm.comp) + '</b> บาท</span>' : '') + '</div>' +
+    '<div class="tbl rise"><table class="t clist"><thead><tr>' + th('date', 'วันที่') + th('unit', 'หน่วย') + th('hn', 'ผู้ป่วย') + th('hs', 'หัตถการ') + th('doc', 'แพทย์') + th('team', 'ทีม', 'c') + (money() ? th('comp', 'บาท', 'r') : '') + '<th>สถานะ</th></tr></thead><tbody id="c-tb"></tbody></table><div id="c-more"></div></div>';
+  CL.shown = 0; moreCases();
+  $$('th.srt', box).forEach(function (h) { h.onclick = function () { var s = h.dataset.s; if (CL.sort === s) CL.dir = -CL.dir; else { CL.sort = s; CL.dir = s === 'date' || s === 'comp' || s === 'team' ? -1 : 1; } drawCases(st); }; });
+  if ($('#c-issue')) $('#c-issue').onclick = function () { st.F.flagged = 'y'; saveFST(); PAGES.cases(); };
+  $('#c-tb').onclick = function (e) { var tr = e.target.closest('tr[data-id]'); if (tr) openCase(tr.dataset.id, CASE_IDS); };
+}
+function caseRowHtml(x, i) {
+  var af = actFlags(x.flagList), blk = af.some(function (f) { return BLOCK[f]; }), p = procOf(x.hsCode);
+  var stt = (x.late ? '<span class="chip late">ตกเบิก ' + shortYm(x.payRound) + '</span>' : '') +
+    (af.length ? '<span class="chip ' + (blk ? 'flag' : 'warnf') + '" title="' + esc(af.map(function (f) { return FLAG_TH[f] || f; }).join(' · ')) + '">' + ic(blk ? 'alert' : 'flag') + af.length + ' ข้อสังเกต</span>' : '') +
+    (x.patho ? '<span class="chip gray" title="ส่งชิ้นเนื้อ">Patho</span>' : '') + (x.source === 'OLD' ? '<span class="chip gray" title="ย้ายจากระบบเดิม">ระบบเดิม</span>' : '') + (x.source === 'LEGACY' ? '<span class="chip gray" title="ข้อมูลก่อน เม.ย. 69 (อ่านอย่างเดียว)">ก่อนระบบ</span>' : '') +
+    (!x.late && !af.length ? stChip(roundSt(x.payRound)) : '');
+  return '<tr class="click' + (blk ? ' flagrow' : '') + ' rr" style="--d:' + Math.min(i, 20) * 18 + 'ms" data-id="' + esc(x.caseId) + '">' +
+    '<td data-l="วันที่" class="nowrap">' + thDate(x.caseDate) + '</td><td data-l="หน่วย">' + uchip(x.unitId) + '</td>' +
+    '<td data-l="ผู้ป่วย" class="cell2"><b class="num">' + esc(x.hn || '—') + '</b><span class="ell">' + esc(x.pname) + (x.an ? ' <span class="muted tiny">AN ' + esc(x.an) + '</span>' : '') + '</span></td>' +
+    '<td data-l="หัตถการ" class="cell2"><b class="code">' + esc(x.hsCode) + '</b><span class="ell" title="' + esc(p ? p.name : '') + '">' + esc(p ? p.name : '') + '</span></td>' +
+    '<td data-l="แพทย์" class="ell1" title="' + esc(docName(x.doctor1)) + '">' + esc(shortName(docName(x.doctor1))) + '</td><td data-l="ทีม" class="c num">' + (x.teamN || '—') + '</td>' +
+    (money() ? '<td data-l="บาท" class="r num">' + baht(x.comp) + '</td>' : '') + '<td data-l="สถานะ" class="stt">' + (stt || '<span class="muted tiny">—</span>') + '</td></tr>';
+}
+function moreCases() {
+  var tb = $('#c-tb'); if (!tb) return;
+  var from = CL.shown, to = Math.min(CL.rows.length, from + (from ? 200 : 120));
+  tb.insertAdjacentHTML('beforeend', CL.rows.slice(from, to).map(function (x, i) { return caseRowHtml(x, i); }).join(''));
+  CL.shown = to;
+  var mb = $('#c-more');
+  if (CL.shown < CL.rows.length) {
+    mb.innerHTML = '<button class="btn block ghost" id="c-morebtn">แสดงเพิ่ม (' + nf(CL.shown) + ' / ' + nf(CL.rows.length) + ')</button>';
+    $('#c-morebtn').onclick = moreCases;
+    if ('IntersectionObserver' in window) { var io = new IntersectionObserver(function (en) { if (en[0].isIntersecting) { io.disconnect(); moreCases(); } }, { rootMargin: '400px' }); io.observe(mb); }
+  } else mb.innerHTML = CL.rows.length > 30 ? '<div class="tiny muted c pad8">แสดงครบ ' + nf(CL.rows.length) + ' เคส</div>' : '';
+}
+/** Excel รายการเคสตามตัวกรอง (รายละเอียดครบ · ดึงจากหลังบ้านตามเลขเคส) */
+function exportCasesXlsx(btn) {
+  var rows = CL.rows || []; if (!rows.length) return toast('ไม่มีข้อมูล', 'warn');
+  var ids = rows.filter(function (x) { return x.source !== 'LEGACY'; }).map(function (x) { return x.caseId; });
+  busy(btn, true);
+  var chunks = []; for (var i = 0; i < ids.length; i += 2500) chunks.push(ids.slice(i, i + 2500));
+  Promise.all(chunks.map(function (c) { return api('casesByIds', { ids: c }); })).then(function (parts) {
+    var full = {}; parts.forEach(function (p) { p.forEach(function (x) { full[x.caseId] = x; }); });
+    var head = ['เลขเคส', 'วันที่', 'หน่วย', 'HN', 'ผู้ป่วย', 'สิทธิ', 'สิทธิที่ 2', 'AN', 'Admit', 'Discharge', 'LOS', 'Ward', 'รหัสหัตถการ', 'หัตถการ', 'ดมยา', 'แพทย์', 'แพทย์ 2', 'Patho', 'ชิ้นเนื้อ', 'จำนวนทีม', 'ทีม (รหัสรายได้:รหัสพนักงาน)'].concat(money() ? ['ค่าตอบแทน'] : []).concat(['รอบจ่าย', 'สถานะรอบ', 'ตกเบิก', 'ข้อสังเกต', 'หมายเหตุ', 'แหล่งข้อมูล']);
+    var out = rows.map(function (f) {
+      var x = full[f.caseId] || {}, p = procOf(f.hsCode);
+      return [f.caseId, f.caseDate, f.unitId, f.hn, f.pname, f.rights1, f.rights2, f.an, x.admitDate || '', x.dischargeDate || '', f.los === '' ? '' : +f.los, f.ward, f.hsCode, p ? p.name : '', f.anesthesia, docName(f.doctor1), docName(f.doctor2), f.patho ? 'ส่ง' : '', f.pieces || '', f.teamN || '', x.team || '']
+        .concat(money() ? [f.comp] : []).concat([f.payRound, RST_TH[roundSt(f.payRound)] || '', f.late ? 'ใช่' : '', actFlags(f.flagList).map(function (z) { return FLAG_TH[z] || z; }).join(', '), x.note || '', { SYS: 'ระบบนี้', OLD: 'ระบบเดิม', LEGACY: 'ก่อนระบบ' }[f.source] || f.source]);
+    });
+    var st = getFST(), r = periodRange(st.P);
+    var aoa = [['รายการเคส SMC-Procedure · ' + r.label + ' · ' + (st.P.basis === 'pay' ? 'ตามรอบจ่าย' : 'ตามวันทำหัตถการ') + (activeCount(st.F) ? ' · ตัวกรอง ' + activeCount(st.F) + ' รายการ' : '')], head].concat(out); aoa.push([]); aoa.push([printedLine('X')]);
+    var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new();
+    ws['!cols'] = head.map(function (h, i) { return { wch: [16, 11, 7, 10, 24, 18, 14, 10, 11, 11, 5, 7, 10, 34, 5, 24, 20, 6, 6, 6, 40][i] || 12 }; });
+    XLSX.utils.book_append_sheet(wb, ws, 'เคส');
+    XLSX.writeFile(wb, 'SMC-Procedure_เคส_' + r.from + '_ถึง_' + r.to + '.xlsx');
+    busy(btn, false); toast('ส่งออก ' + nf(out.length) + ' เคส', 'ok');
+    api('logExport', { payRound: r.from.slice(0, 7), kind: 'casesXlsx', detail: { rows: out.length, from: r.from, to: r.to, ref: LAST_PRINT.ref } }).catch(function () { });
+  }).catch(function (e) { busy(btn, false); errToast(e); });
+}
 function actFlags(fl) { return (fl || []).filter(function (f) { return f && !INFO_FLAGS[f]; }); }
-function drawCases(d) {
-  var box = $('#c-list'); if (!box) return;
-  if (!d.rows.length) { box.innerHTML = emptyHtml('ไม่พบเคสตามเงื่อนไข', 'case'); CASE_IDS = []; return; }
-  CASE_IDS = d.rows.map(function (x) { return x.caseId; });
-  var tot = d.rows.reduce(function (s, x) { return s + (+x.comp || 0); }, 0), rs = {};
-  d.rows.forEach(function (x) { rs[x.payRound] = d.rounds[x.payRound] || 'OPEN'; });
-  box.innerHTML = '<div class="listbar"><span><b class="num">' + nf(d.total) + '</b> เคส' + (d.total > d.rows.length ? ' (แสดง ' + nf(d.rows.length) + ')' : '') + '</span>' +
-    Object.keys(rs).sort().map(function (k) { return '<span class="muted">รอบ ' + shortYm(k) + ' ' + stChip(rs[k]) + '</span>'; }).join('') +
-    (money() ? '<span class="grow r">ค่าตอบแทนรวม <b class="num">' + baht(tot) + '</b> บาท</span>' : '') + '</div>' +
-    '<div class="tbl"><table class="t clist"><thead><tr><th>วันที่</th><th>หน่วย</th><th>ผู้ป่วย</th><th>หัตถการ</th><th>แพทย์</th><th class="c">ทีม</th>' + (money() ? '<th class="r">บาท</th>' : '') + '<th>สถานะ</th></tr></thead><tbody>' +
-    d.rows.map(function (x) {
-      var af = actFlags(x.flags), blk = af.some(function (f) { return BLOCK[f]; });
-      var stt = (x.late ? '<span class="chip late">ตกเบิก ' + shortYm(x.payRound) + '</span>' : '') +
-        (af.length ? '<span class="chip ' + (blk ? 'flag' : 'warnf') + '" title="' + esc(af.map(function (f) { return FLAG_TH[f] || f; }).join(' · ')) + '">' + ic(blk ? 'alert' : 'flag') + af.length + ' ข้อสังเกต</span>' : '') +
-        (x.patho ? '<span class="chip gray" title="ส่งชิ้นเนื้อ">Patho</span>' : '') + (x.source === 'OLD' ? '<span class="chip gray" title="ย้ายจากระบบเดิม">ระบบเดิม</span>' : '');
-      return '<tr class="click' + (blk ? ' flagrow' : '') + '" data-id="' + esc(x.caseId) + '">' +
-        '<td data-l="วันที่" class="nowrap">' + thDate(x.caseDate) + '</td><td data-l="หน่วย">' + uchip(x.unitId) + '</td>' +
-        '<td data-l="ผู้ป่วย" class="cell2"><b class="num">' + esc(x.hn) + '</b><span class="ell">' + esc(x.patientName) + '</span></td>' +
-        '<td data-l="หัตถการ" class="cell2"><b class="code">' + esc(x.hsCode) + '</b><span class="ell" title="' + esc(x.hsName) + '">' + esc(x.hsName) + '</span></td>' +
-        '<td data-l="แพทย์" class="ell1" title="' + esc(x.doctor1Name) + '">' + esc(shortName(x.doctor1Name)) + '</td><td data-l="ทีม" class="c num">' + x.teamN + '</td>' +
-        (money() ? '<td data-l="บาท" class="r num">' + baht(x.comp) + '</td>' : '') + '<td data-l="สถานะ" class="stt">' + (stt || '<span class="muted tiny">—</span>') + '</td></tr>';
-    }).join('') + '</tbody></table></div>';
-  $$('tr[data-id]', box).forEach(function (tr) { tr.onclick = function () { openCase(tr.dataset.id, CASE_IDS); }; });
-}
-function exportCasesXlsx(d) {
-  if (!d || !d.rows.length) return toast('ไม่มีข้อมูล', 'warn');
-  var head = ['เลขเคส', 'วันที่', 'หน่วย', 'HN', 'ผู้ป่วย', 'สิทธิ', 'AN', 'Admit', 'Discharge', 'LOS', 'Ward', 'รหัสหัตถการ', 'หัตถการ', 'ดมยา', 'แพทย์', 'แพทย์ 2', 'Patho', 'ชิ้นเนื้อ', 'จำนวนทีม'].concat(money() ? ['ค่าตอบแทน'] : []).concat(['รอบจ่าย', 'ตกเบิก', 'ข้อสังเกต', 'หมายเหตุ']);
-  var rows = d.rows.map(function (x) { return [x.caseId, x.caseDate, x.unitId, x.hn, x.patientName, x.rights1, x.an, x.admitDate, x.dischargeDate, x.los === '' ? '' : +x.los, x.ward, x.hsCode, x.hsName, x.anesthesia, x.doctor1Name, x.doctor2Name, x.patho ? 'ส่ง' : '', x.pathoPieces === '' ? '' : +x.pathoPieces, x.teamN].concat(money() ? [x.comp] : []).concat([x.payRound, x.late ? 'ใช่' : '', actFlags(x.flags).map(function (f) { return FLAG_TH[f] || f; }).join(', '), x.note]); });
-  var aoa = [head].concat(rows); aoa.push([]); aoa.push([printedLine('X')]);
-  var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'เคส');
-  XLSX.writeFile(wb, 'SMC-Procedure_เคส_' + CF.ym + '.xlsx');
-  api('logExport', { payRound: CF.ym, kind: 'casesXlsx', detail: { rows: rows.length, ref: LAST_PRINT.ref } }).catch(function () { });
-}
 
 /* =================================================================== ป๊อปอัปรายละเอียดเคส (กลางจอ · เลื่อนเคสก่อน/ถัดไปได้) */
 function openCase(id, ids) {
